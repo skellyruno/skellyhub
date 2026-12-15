@@ -47,7 +47,7 @@ jobs:
       - name: Test package installer
         working-directory: hub
         run: |
-          go test -race ./...
+          go test -race -count=1 -json ./... | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'skell-race.jsonl')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -89,8 +89,22 @@ jobs:
           go build -trimpath -ldflags "-s -w -H=windowsgui -X main.HubVersion=$env:SKELL_HUB_HEALTH_VERSION" -o $fixture .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:SKELL_HUB_HEALTH_EXE = $fixture
-          go test -race -count=1 -v -run '^TestActualHubStartupProbe$' ./core
+          go test -race -count=1 -json -run '^TestActualHubStartupProbe$' ./core | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'skell-actual-hub.jsonl')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Enforce explicit reliability regression evidence
+        shell: pwsh
+        run: |
+          python tests/test_reliability_evidence.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/reliability_evidence.py --race (Join-Path $env:RUNNER_TEMP 'skell-race.jsonl') --actual-hub (Join-Path $env:RUNNER_TEMP 'skell-actual-hub.jsonl') --run $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT --expected-checkout $env:GITHUB_SHA --out (Join-Path $env:RUNNER_TEMP 'skell-reliability.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve minimized reliability evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Skell-Reliability-Evidence
+          path: ${{ runner.temp }}/skell-reliability.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Build independent staging helper (unprovisioned)
         working-directory: hub
         shell: pwsh
