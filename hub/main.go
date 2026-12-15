@@ -1421,8 +1421,8 @@ func launch(url string) error {
 func main() {
 	if len(os.Args)>1 && os.Args[1]=="--startup-health" {
         // Never fall through into customer-mode startup on malformed probe arguments.
-        if len(os.Args)!=3 {log.Print("Expected exact package version for startup health");os.Exit(1)}
-        if err:=startupHealth(os.Args[2]);err!=nil{log.Print(err);os.Exit(1)}
+        if len(os.Args)!=3 {log.Print("Expected exact package version for startup health");os.Exit(core.StartupVersionMismatchExit)}
+        if err:=startupHealth(os.Args[2]);err!=nil{log.Print(err);if errors.Is(err,core.ErrStartupVersionMismatch){os.Exit(core.StartupVersionMismatchExit)};os.Exit(core.StartupHealthFailedExit)}
         return
     }
 	headless := flag.Bool("headless", false, "Do not open a window; print localhost URL for testing")

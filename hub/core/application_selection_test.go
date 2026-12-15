@@ -53,6 +53,11 @@ func TestApplicationSelectionHealthFailureAndRecovery(t *testing.T){
    if _,e=TryApplicationUpdate(ctx,root,p,next,allowFixture,healthyFixture);e==nil{t.Fatal("failed candidate automatically retried")}
   }
   actual,e:=RecoverApplicationSelection(root,p);if e!=nil||actual.Active!=s.Active{t.Fatal(actual,e)}
+  report,e:=InspectApplicationRecovery(root,p);if e!=nil||!report.ActiveIntegrityVerified{t.Fatal(report,e)}
+  if mode!="success"{
+   want:=map[string]string{"failure":"startup_failed","timeout":"startup_timeout","withdrawn":"authorization_recheck","corrupt":"candidate_integrity"}[mode]
+   if report.Status!="previous_selection_retained"||report.Selection.Failure==nil||report.Selection.Failure.Reason!=want{t.Fatal(report)}
+  }else if report.Status!="selected_version_verified"||report.Selection.Failure!=nil{t.Fatal(report)}
   if _,_,e=verifyAppRef(root,p,old);e!=nil{t.Fatal("prior recovery package lost",e)}
   data,e:=os.ReadFile(customer);if e!=nil||string(data)!="preserved settings and licenses"{t.Fatal("customer fixture changed",e)}
  })}
@@ -73,8 +78,10 @@ func TestInterruptedApplicationActivationProcess(t *testing.T){
  out,e:=cmd.CombinedOutput();exit,ok:=e.(*exec.ExitError)
  if !ok||exit.ExitCode()!=73{t.Fatalf("expected interrupted activation process: %v %s",e,out)}
  pending,e:=readSelection(root);if e!=nil||pending.Active!=old||pending.Pending==nil||*pending.Pending!=next{t.Fatal(pending,e)}
+ report,e:=InspectApplicationRecovery(root,p)
+ if e!=nil||report.Status!="interrupted_activation_pending"||!report.ActiveIntegrityVerified{t.Fatal(report,e)}
  s,e:=RecoverApplicationSelection(root,p)
- if e!=nil||s.Active!=old||s.Pending!=nil||s.Failed==nil||*s.Failed!=next{t.Fatal(s,e)}
+ if e!=nil||s.Active!=old||s.Pending!=nil||s.Failed==nil||*s.Failed!=next||s.Failure==nil||s.Failure.Reason!="activation_interrupted"{t.Fatal(s,e)}
  again,e:=RecoverApplicationSelection(root,p);if e!=nil||again.Active!=old||again.Pending!=nil{t.Fatal(again,e)}
  if _,_,e=verifyAppRef(root,p,next);e!=nil{t.Fatal("candidate evidence deleted",e)}
 }
@@ -88,6 +95,7 @@ func TestApplicationSelectionRequiresAuthorityAndIntactBaseline(t *testing.T){
  prior,_,e:=verifyAppRef(root,p,old);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(prior.Executable,[]byte("tampered"),0600);e!=nil{t.Fatal(e)}
  if _,e=RecoverApplicationSelection(root,p);e==nil{t.Fatal("corrupt active version accepted")}
+ report,e:=InspectApplicationRecovery(root,p);if e!=nil||report.Status!="active_integrity_review_required"||report.ActiveIntegrityVerified{t.Fatal(report,e)}
 }
 
 
@@ -153,4 +161,16 @@ func TestCancelledBaselineCannotCommit(t *testing.T){
  authorize:=func(ReleaseManifest)error{calls++;if calls==2{cancel()};return nil}
  if err:=InitializeApplication(ctx,root,p,old,authorize,healthyFixture);!errors.Is(err,context.Canceled){t.Fatal("cancelled baseline accepted",err)}
  if _,err:=os.Lstat(filepath.Join(root,selectionFile));!os.IsNotExist(err){t.Fatal("cancelled baseline changed selection",err)}
+}
+
+
+func TestRecoveryReportLegacyAndPrivacy(t *testing.T){
+ root:=t.TempDir();p,old,next:=stagedSelectionFixture(t,root)
+ if e:=writeSelection(root,ApplicationSelection{Active:old,Failed:&next});e!=nil{t.Fatal(e)}
+ report,e:=InspectApplicationRecovery(root,p)
+ if e!=nil||report.Selection.Failure!=nil||report.Status!="previous_selection_retained"{t.Fatal(report,e)}
+ // A prior v1 journal stays readable; arbitrary errors are never serialized.
+ s:=ApplicationSelection{Active:old,Failed:&next,Failure:&RecoveryFailure{Reason:"private-account-token",At:time.Now().Unix()}}
+ if e=writeSelection(root,s);e!=nil{t.Fatal(e)}
+ if _,e=InspectApplicationRecovery(root,p);e==nil{t.Fatal("unrecognized diagnostic accepted")}
 }

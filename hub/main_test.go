@@ -189,9 +189,11 @@ func TestUninstallHandlerRollsBackReceiptWhenSettingsCannotBeSaved(t *testing.T)
 		h.requestGuard(host)(w, req)
 		return w
 	}
-	// A directory at settings.tmp makes the receipt write fail, independent of
-	// running tests with elevated/root privileges.
-	blocker := filepath.Join(h.root, "settings.tmp")
+	// Block the actual replacement destination, not an obsolete temporary
+	// filename. Preserve the original settings so the retry tests persistence.
+	blocker := filepath.Join(h.root, "settings.json")
+	backup := blocker + ".test-backup"
+	if err := os.Rename(blocker, backup); err != nil { t.Fatal(err) }
 	if err := os.Mkdir(blocker, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +209,7 @@ func TestUninstallHandlerRollsBackReceiptWhenSettingsCannotBeSaved(t *testing.T)
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Rename(backup, blocker); err != nil { t.Fatal(err) }
 	if w := post("/api/uninstall"); w.Code != 200 {
 		t.Fatalf("uninstall failed: %d: %s", w.Code, w.Body)
 	}

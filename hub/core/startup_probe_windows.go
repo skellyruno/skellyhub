@@ -65,12 +65,12 @@ func runContainedProbe(ctx context.Context,exe string,args []string)error{
  for _,arg:=range args{quoted=append(quoted,syscall.EscapeArg(arg))}
  command,err:=syscall.UTF16FromString(strings.Join(quoted," "));if err!=nil{return err}
  raw,_,callErr:=probeKernel.NewProc("CreateJobObjectW").Call(0,0)
- if raw==0{return fmt.Errorf("cannot create startup containment job: %w",callErr)}
+ if raw==0{return fmt.Errorf("%w: %v",ErrStartupContainment,callErr)}
  job:=syscall.Handle(raw);defer syscall.CloseHandle(job)
  limits:=probeExtendedLimits{}
  limits.Basic.Flags=0x2000|0x8 // KILL_ON_JOB_CLOSE | ACTIVE_PROCESS
  limits.Basic.ActiveLimit=1
- if err=probeCall("SetInformationJobObject",raw,9,uintptr(unsafe.Pointer(&limits)),unsafe.Sizeof(limits));err!=nil{return err}
+ if err=probeCall("SetInformationJobObject",raw,9,uintptr(unsafe.Pointer(&limits)),unsafe.Sizeof(limits));err!=nil{return fmt.Errorf("%w: %v",ErrStartupContainment,err)}
  var si syscall.StartupInfo;si.Cb=uint32(unsafe.Sizeof(si))
  var pi syscall.ProcessInformation
  // CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
@@ -79,7 +79,7 @@ func runContainedProbe(ctx context.Context,exe string,args []string)error{
  // Always kill/reap a child on error, including assignment failure.
  finished:=false
  defer func(){if !finished{_ = syscall.TerminateProcess(pi.Process,1);_,_ = syscall.WaitForSingleObject(pi.Process,5000)}}()
- if err=probeCall("AssignProcessToJobObject",raw,uintptr(pi.Process));err!=nil{return err}
+ if err=probeCall("AssignProcessToJobObject",raw,uintptr(pi.Process));err!=nil{return fmt.Errorf("%w: %v",ErrStartupContainment,err)}
  if err=ctx.Err();err!=nil{return err}
  resumed,_,resumeErr:=probeKernel.NewProc("ResumeThread").Call(uintptr(pi.Thread))
  if uint32(resumed)==0xffffffff{return fmt.Errorf("resume health process: %w",resumeErr)}
@@ -91,6 +91,8 @@ func runContainedProbe(ctx context.Context,exe string,args []string)error{
   finished=true
   var code uint32
   if err=syscall.GetExitCodeProcess(pi.Process,&code);err!=nil{return err}
+  if code==StartupVersionMismatchExit{return ErrStartupVersionMismatch}
+  if code==StartupHealthFailedExit{return ErrStartupHealthFailed}
   if code!=0{return fmt.Errorf("startup health process exited with code %d",code)}
   return ctx.Err()
  }

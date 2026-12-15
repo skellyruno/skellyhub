@@ -54,7 +54,7 @@ func TestActualHubStartupProbe(t *testing.T){
  f,raw=appFixture(t,p,priv,wrongVersion,map[string]string{"app/SkellyHub.exe":string(image)})
  wrong,e:=StageApplication(root,f,raw,p);if e!=nil{t.Fatal(e)}
  s,e:=TryApplicationUpdate(context.Background(),root,p,ApplicationRef{wrong.Version,wrong.SHA},allowFixture,RunHubStartupProbe)
- if e==nil||s.Active.Version!=version||s.Active.SHA!=stage.SHA||s.Failed==nil||s.Failed.Version!=wrongVersion{t.Fatal("version mismatch did not preserve baseline",s,e)}
+ if !errors.Is(e,ErrStartupVersionMismatch)||s.Active.Version!=version||s.Active.SHA!=stage.SHA||s.Failed==nil||s.Failed.Version!=wrongVersion||s.Failure==nil||s.Failure.Reason!="startup_version_mismatch"{t.Fatal("version mismatch did not preserve baseline",s,e)}
  if e=runContainedProbe(context.Background(),stage.Executable,[]string{"--startup-health"});e==nil{t.Fatal("unbound startup probe accepted")}
  data,e:=os.ReadFile(sentinel);if e!=nil||string(data)!="must never read or modify this profile"{t.Fatal("profile modified",e)}
  entries,e:=os.ReadDir(profile);if e!=nil||len(entries)!=1{t.Fatal("customer profile accessed for writes",e)}

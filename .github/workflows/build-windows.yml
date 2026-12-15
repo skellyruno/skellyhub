@@ -48,7 +48,9 @@ jobs:
         working-directory: hub
         run: |
           go test -race ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows account, trial, download and install flow
         run: python tests/integration_smoke.py
       - name: Exercise actual Go Hub in Chromium without mock API

@@ -45,6 +45,10 @@ func run(args []string)error{
   stages,e:=core.InterruptedApplicationStages(root);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(map[string]any{"interrupted_stages":stages,"active_version_changed":false})
  }
+ if len(args)==1&&args[0]=="recovery-report"{
+  report,e:=core.InspectApplicationRecovery(root,p);if e!=nil{return errors.New("Recovery report unavailable; managed selection requires review")}
+  return json.NewEncoder(os.Stdout).Encode(report)
+ }
  if len(args)==1&&args[0]=="recover-selection"{
   s,e:=core.RecoverApplicationSelection(root,p);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(s)

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     source = (ROOT / 'hub' / 'main.go').read_text(encoding='utf-8')
-    match = re.search(r'\bconst\s+HubVersion\s*=\s*"([^"]+)"', source)
+    match = re.search(r'\b(?:const|var)\s+HubVersion\s*=\s*"([^"]+)"', source)
     assert match, 'Cannot determine source version'
     expected = match.group(1)
     with tempfile.TemporaryDirectory(prefix='skelly-runtime-qa-') as tmp:

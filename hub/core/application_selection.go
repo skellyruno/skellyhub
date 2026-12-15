@@ -26,6 +26,7 @@ type ApplicationSelection struct {
  Previous *ApplicationRef `json:"previous,omitempty"`
  Pending *ApplicationRef `json:"pending,omitempty"`
  Failed *ApplicationRef `json:"failed,omitempty"`
+ Failure *RecoveryFailure `json:"failure,omitempty"`
 }
 type ApplicationHealth func(context.Context,StagedApplication) error
 type ApplicationAuthorization func(ReleaseManifest) error
@@ -77,6 +78,7 @@ func readSelection(root string)(ApplicationSelection,error){
  for _,r:=range []*ApplicationRef{s.Previous,s.Pending,s.Failed}{
   if r!=nil&&(!validAppRef(*r)||*r==s.Active){return s,errors.New("invalid application history")}
  }
+ if s.Failure!=nil&&(s.Failed==nil||!validRecoveryFailure(*s.Failure)){return s,errors.New("invalid recovery diagnostics")}
  if s.Pending!=nil&&!newerApp(s.Pending.Version,s.Active.Version){return s,errors.New("invalid pending application")}
  return s,nil
 }
@@ -127,6 +129,7 @@ func recoverSelectionLocked(root string,policy ApplicationPolicy)(ApplicationSel
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return s,err}
  if s.Pending!=nil{
   s.Failed=s.Pending;s.Pending=nil
+  s.Failure=&RecoveryFailure{Reason:"activation_interrupted",At:time.Now().Unix()}
   if err=writeSelection(root,s);err!=nil{return s,err}
  }
  return s,nil
@@ -151,20 +154,21 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  if err=authorize(m);err!=nil{return s,err}
  s.Pending=&next
  if err=writeSelection(root,s);err!=nil{return s,err}
- fail:=func(cause error)(ApplicationSelection,error){
+ fail:=func(reason string,cause error)(ApplicationSelection,error){
   // Keep the exact previous active identity, record failed candidate and
   // never touch customer data or delete either signed version.
   s.Failed=&next;s.Pending=nil
+  s.Failure=&RecoveryFailure{Reason:reason,At:time.Now().Unix()}
   if e:=writeSelection(root,s);e!=nil{return s,errors.Join(cause,e)}
   return s,cause
  }
- if err=probeApplication(ctx,stage,health);err!=nil{return fail(err)}
- if _,m,err=verifyAppRef(root,policy,next);err!=nil{return fail(err)}
- if err=authorize(m);err!=nil{return fail(err)}
- if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail(err)}
- if err=ctx.Err();err!=nil{return fail(err)}
+ if err=probeApplication(ctx,stage,health);err!=nil{return fail(probeFailureReason(err),err)}
+ if _,m,err=verifyAppRef(root,policy,next);err!=nil{return fail("candidate_integrity",err)}
+ if err=authorize(m);err!=nil{return fail("authorization_recheck",err)}
+ if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail("baseline_integrity",err)}
+ if err=ctx.Err();err!=nil{return fail("activation_cancelled",err)}
  old:=s.Active
  committed:=ApplicationSelection{Active:next,Previous:&old}
- if err=writeSelection(root,committed);err!=nil{return fail(err)}
+ if err=writeSelection(root,committed);err!=nil{return fail("selection_commit_failed",err)}
  return committed,nil
 }
