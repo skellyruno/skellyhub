@@ -632,11 +632,25 @@ async function viewRecoveryReport(){
   const s=d.selection, managed=d.schema==='skell-recovery-report-v1'&&s?.active;
   const row=(label,value)=>'<div><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(String(value))+'</strong></div>';
   const details=managed?'<div class="system-details">'+row('SELECTED VERSION',s.active.version)+row('PACKAGE INTEGRITY',d.active_integrity_verified===true?'Verified':'Review required')+(s.failed?row('FAILED VERSION',s.failed.version)+row('LAST FAILURE',recoveryOutcome(s.failure?.reason)):'')+(s.pending?row('PENDING VERSION',s.pending.version):'')+'</div>':'';
+  const actions={
+   manual_review:'Review recovery evidence before changing anything.',
+   prepare_reconstruction:'Prepare an exact reconstruction from the verified local archive.',
+   review_rollback:'Review an authorized rollback to the verified previous version.',
+   obtain_verified_package:'Obtain a verified replacement package; no local repair source passed.',
+   recover_pending_selection:'Resolve the interrupted transaction; keep the selected version.',
+   no_repair:'No package repair indicated by this inspection.',
+   retain_selected_version:'Keep the selected version; do not retry the failed candidate.',
+   compatibility_review:'Review startup compatibility; keep the selected version.',
+   authorization_review:'Review release authorization; keep the selected version.',
+   storage_review:'Review storage and journal persistence; keep the selected version.'
+  };
+  const advice=managed&&d.advice&&Object.prototype.hasOwnProperty.call(actions,d.advice.action)?'<h3>Recommended next action</h3><p class="modal-desc">'+escapeHTML(actions[d.advice.action])+'</p>'+ (Number.isInteger(d.advice.blocked_count)&&d.advice.blocked_count>0?'<p class="hint">'+escapeHTML(String(d.advice.blocked_count))+' failed candidate(s) blocked from automatic retry.</p>':''):'';
+  const config=d.configuration_review===true?'<p class="hint">Settings recovery was recorded during this session. Review the saved recovery copy and connection settings separately.</p>':'';
   const history=managed&&Array.isArray(s.history)?s.history.slice(-8).reverse():[];
   const events=history.length?'<h3>Recent update outcomes</h3><div class="system-details">'+history.map(e=>row(e.active.version+' → '+e.candidate.version,recoveryOutcome(e.outcome))).join('')+'</div>':'';
   // Explicit copy via a readonly field, no clipboard/network side effect.
   const exportField=managed?'<details><summary>Review diagnostic export</summary><p class="hint">Local version identifiers, digests and failure categories. Copy only if you choose to share.</p><textarea aria-label="Recovery diagnostic export" class="input diagnostic-text" readonly>'+escapeHTML(JSON.stringify(d,null,2))+'</textarea></details>':'';
-  dialog('<div class="dialog-header"><h2>Skell Recovery</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc" role="status">'+escapeHTML(status)+'</p>'+details+events+exportField+'<p class="hint">Integrity inspection is not a normal application launch test. No repair or relaunch has been performed.</p>',true);
+  dialog('<div class="dialog-header"><h2>Skell Recovery</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc" role="status">'+escapeHTML(status)+'</p>' +details+advice+config+events+exportField+'<p class="hint">Integrity inspection is not a normal application launch test. No repair or relaunch has been performed.</p>',true);
  }catch(err){toast('Recovery report unavailable: '+err.message,true)}
  finally{recoveryReportBusy=false}
 }

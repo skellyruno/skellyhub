@@ -36,5 +36,6 @@ func (a *Hub) handleRecoveryReport(w http.ResponseWriter,r *http.Request){
  if _,e=os.Lstat(root);os.IsNotExist(e){jsonResponse(w,200,map[string]string{"status":"not_initialized"});return}else if e!=nil{jsonError(w,503,"Recovery store unavailable");return}
  report,e:=core.InspectApplicationRecovery(root,policy)
  if e!=nil{jsonError(w,409,"Recovery inspection requires review; no application changed");return}
- jsonResponse(w,200,report)
+ a.mu.Lock();configRecovered:=a.startupWarning!="";a.mu.Unlock()
+ jsonResponse(w,200,struct{core.RecoveryReport;ConfigurationReview bool `json:"configuration_review"`}{report,configRecovered})
 }

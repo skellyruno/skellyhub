@@ -40,6 +40,7 @@ type RecoveryReport struct {
  Selection ApplicationSelection `json:"selection"`
  ActiveIntegrityVerified bool `json:"active_integrity_verified"`
  ObservedAt int64 `json:"observed_at"`
+ Advice RecoveryAdvice `json:"advice"`
 }
 // Read-only inspection. The report is an advisory local observation, not a
 // signed release approval, proof of launch success or filesystem sandbox.
@@ -49,9 +50,10 @@ func InspectApplicationRecovery(root string,policy ApplicationPolicy)(RecoveryRe
  s,err:=readSelection(root);if err!=nil{return report,err}
  report.Selection=s
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{
-  report.Status="active_integrity_review_required";return report,nil
+  report.Status="active_integrity_review_required";report.Advice=adviseRecovery(root,policy,s,false);return report,nil
  }
  report.ActiveIntegrityVerified=true
+ report.Advice=adviseRecovery(root,policy,s,true)
  switch{
  case s.Pending!=nil:report.Status="interrupted_activation_pending"
  case s.Failed!=nil:report.Status="previous_selection_retained"

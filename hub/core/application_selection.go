@@ -28,10 +28,12 @@ type ApplicationSelection struct {
  Failed *ApplicationRef `json:"failed,omitempty"`
  Failure *RecoveryFailure `json:"failure,omitempty"`
  History []RecoveryEvent `json:"history,omitempty"`
+ Blocked []ApplicationRef `json:"blocked,omitempty"`
 }
 type ApplicationHealth func(context.Context,StagedApplication) error
 type ApplicationAuthorization func(ReleaseManifest) error
 const selectionFile="selection-v1.json"
+const maxSelectionBytes=16384
 
 func appVersion(s string)([3]uint32,bool){
  var out [3]uint32
@@ -71,8 +73,8 @@ func readSelection(root string)(ApplicationSelection,error){
  var s ApplicationSelection
  f,err:=openPlain(filepath.Join(root,selectionFile));if err!=nil{return s,err}
  defer f.Close()
- raw,err:=io.ReadAll(io.LimitReader(f,4097));if err!=nil{return s,err}
- if len(raw)>4096{return s,errors.New("application selection exceeds limit")}
+ raw,err:=io.ReadAll(io.LimitReader(f,maxSelectionBytes+1));if err!=nil{return s,err}
+ if len(raw)>maxSelectionBytes{return s,errors.New("application selection exceeds limit")}
  if err=json.Unmarshal(raw,&s);err!=nil{return s,err}
  canonical,err:=json.Marshal(s)
  if err!=nil||!bytes.Equal(raw,canonical)||!validAppRef(s.Active){return s,errors.New("invalid application selection")}
@@ -80,6 +82,7 @@ func readSelection(root string)(ApplicationSelection,error){
   if r!=nil&&(!validAppRef(*r)||*r==s.Active){return s,errors.New("invalid application history")}
  }
  if s.Failure!=nil&&(s.Failed==nil||!validRecoveryFailure(*s.Failure)){return s,errors.New("invalid recovery diagnostics")}
+ if !validBlockedCandidates(s){return s,errors.New("invalid blocked candidate ledger")}
  if !validRecoveryHistory(s.History){return s,errors.New("invalid recovery history")}
  if s.Pending!=nil&&!newerApp(s.Pending.Version,s.Active.Version){return s,errors.New("invalid pending application")}
  return s,nil
@@ -89,6 +92,7 @@ func readSelection(root string)(ApplicationSelection,error){
 // protection only, not a guaranteed durable transaction on power loss.
 func writeSelection(root string,s ApplicationSelection)error{
  raw,err:=json.Marshal(s);if err!=nil{return err}
+ if len(raw)>maxSelectionBytes{return errors.New("selection exceeds storage limit")}
  f,err:=os.CreateTemp(root,".selection-");if err!=nil{return err}
  path:=f.Name();defer os.Remove(path)
  _,err=f.Write(raw);if err==nil{err=f.Sync()}
@@ -130,6 +134,9 @@ func recoverSelectionLocked(root string,policy ApplicationPolicy)(ApplicationSel
  s,err:=readSelection(root);if err!=nil{return s,err}
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return s,err}
  if s.Pending!=nil{
+  blocked,err:=collectBlocked(s);if err!=nil{return s,err}
+  blocked,err=blockCandidate(blocked,*s.Pending);if err!=nil{return s,err}
+  s.Blocked=blocked
   s.Failed=s.Pending;s.Pending=nil
   s.Failure=&RecoveryFailure{Reason:"activation_interrupted",At:time.Now().Unix()}
   s.History=appendRecoveryEvent(s.History,RecoveryEvent{Active:s.Active,Candidate:*s.Failed,Outcome:s.Failure.Reason,At:s.Failure.At})
@@ -152,7 +159,11 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  s,err:=recoverSelectionLocked(root,policy);if err!=nil{return s,err}
  if authorize==nil||health==nil{return s,errors.New("authorization and isolated health probe required")}
  if !newerApp(next.Version,s.Active.Version){return s,errors.New("ordinary application downgrade refused")}
- if s.Failed!=nil&&*s.Failed==next{return s,errors.New("failed candidate requires operator review")}
+ blocked,err:=collectBlocked(s);if err!=nil{return s,err}
+ if containsBlocked(blocked,next){return s,ErrCandidateBlocked}
+ // Reserve the failure slot BEFORE any probe; never evict an eligible failure.
+ reserved,err:=blockCandidate(blocked,next);if err!=nil{return s,err}
+ s.Blocked=blocked
  stage,m,err:=verifyAppRef(root,policy,next);if err!=nil{return s,err}
  if err=authorize(m);err!=nil{return s,err}
  s.Pending=&next
@@ -160,6 +171,7 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  fail:=func(reason string,cause error)(ApplicationSelection,error){
   // Keep the exact previous active identity, record failed candidate and
   // never touch customer data or delete either signed version.
+  s.Blocked=reserved
   s.Failed=&next;s.Pending=nil
   s.Failure=&RecoveryFailure{Reason:reason,At:time.Now().Unix()}
   s.History=appendRecoveryEvent(s.History,RecoveryEvent{Active:s.Active,Candidate:next,Outcome:reason,At:s.Failure.At})
@@ -172,7 +184,7 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail("baseline_integrity",err)}
  if err=ctx.Err();err!=nil{return fail("activation_cancelled",err)}
  old:=s.Active
- committed:=ApplicationSelection{Active:next,Previous:&old,History:appendRecoveryEvent(s.History,RecoveryEvent{Active:old,Candidate:next,Outcome:"activation_succeeded",At:time.Now().Unix()})}
+ committed:=ApplicationSelection{Active:next,Previous:&old,Blocked:eligibleBlocked(blocked,next),History:appendRecoveryEvent(s.History,RecoveryEvent{Active:old,Candidate:next,Outcome:"activation_succeeded",At:time.Now().Unix()})}
  if err=writeSelection(root,committed);err!=nil{return fail("selection_commit_failed",err)}
  return committed,nil
 }
