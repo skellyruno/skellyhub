@@ -32,7 +32,7 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.1-dev"
+const HubVersion = "0.12.2-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.
@@ -92,6 +92,7 @@ type Job struct {
 	CreatedAt string    `json:"created_at"`
 }
 type Hub struct {
+	shared *sharedConnection
 	mu              sync.Mutex
 	cfg             Settings
 	jobs            map[string]*Job
@@ -135,6 +136,11 @@ func newHub() (*Hub, error) {
 		return nil, err
 	}
 	a := &Hub{root: root, jobs: map[string]*Job{}, client: &http.Client{Timeout: 15 * time.Minute, CheckRedirect: core.RejectRedirect}, metadataClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: core.RejectRedirect}, sessionKey: randomHex(32), lastPing: time.Now(), quit: make(chan struct{}), startedAt: time.Now()}
+	if sharedAccountOrigin != "" {
+		var err error
+		a.shared, err = newSharedConnection(sharedAccountOrigin, nil)
+		if err != nil { return nil, err }
+	}
 	b, err := os.ReadFile(filepath.Join(root, "settings.json"))
 	if err == nil {
 		if err := json.Unmarshal(b, &a.cfg); err != nil {
@@ -330,9 +336,11 @@ func (a *Hub) requestGuard(host string) http.HandlerFunc {
 	}
 }
 func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/shared/") { a.handleShared(w,r); return }
+	if a.shared != nil && legacyBlocked(r.URL.Path) { jsonError(w,409,"Legacy account and install routes are disabled in shared mode"); return }
 	switch {
 	case r.URL.Path == "/api/boot" && r.Method == "GET":
-		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion, "release_trust": releaseTrustStatus()})
+		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion, "release_trust": releaseTrustStatus(), "shared_enabled": a.shared != nil})
 	case r.URL.Path == "/api/ping" && r.Method == "POST":
 		a.mu.Lock()
 		a.lastPing = time.Now()
@@ -352,6 +360,7 @@ func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		settings := map[string]interface{}{"api_url": a.cfg.APIURL, "email": a.cfg.Email, "connected": a.cfg.APIURL != "", "signed_in": a.cfg.ProtectedToken != "", "device": a.cfg.DeviceID[:8], "installed": a.cfg.Installed, "favorites": a.cfg.Favorites, "hub_version": HubVersion, "vst3_path": preferredVST3Dir(a.cfg.InstallLocation), "install_location": a.cfg.InstallLocation, "vst3_system_path": systemVST3Dir(), "vst3_user_path": userVST3Dir(), "low_power": a.cfg.LowPower, "ui_scale": a.cfg.UIScale, "welcome_seen": a.cfg.WelcomeSeen, "show_welcome": a.cfg.ShowWelcome, "startup_warning": a.startupWarning}
 		a.mu.Unlock()
+		if a.shared != nil { settings["api_url"] = a.shared.origin; settings["email"] = ""; settings["signed_in"] = false; settings["connected"] = false }
 		jsonResponse(w, 200, settings)
 	case r.URL.Path == "/api/favorites" && r.Method == "POST":
 		a.handleFavorites(w, r)
@@ -522,6 +531,7 @@ func (a *Hub) handleFavorites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Hub) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	if a.shared != nil { b,err:=assetFS.ReadFile("ui/catalog.json"); if err!=nil{jsonError(w,500,"Fallback catalog missing");return};var offline Catalog;if json.Unmarshal(b,&offline)!=nil{jsonError(w,500,"Fallback catalog invalid");return};jsonResponse(w,200,map[string]interface{}{"source":"offline","reason":"Shared ownership is available in Licenses; legacy delivery disabled.","products":offline.Products});return }
 	root := a.apiURL()
 	a.mu.Lock()
 	if r.URL.Query().Get("fresh") != "1" && root != "" && root == a.catalogServer && time.Since(a.catalogCachedAt) < 45*time.Second && len(a.catalogCache) > 0 {

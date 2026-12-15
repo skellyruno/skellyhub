@@ -2,7 +2,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedEnabled:false, sharedStatus:null, sharedLibrary:null, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
   job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
@@ -148,6 +148,7 @@ function toast(text,isError=false){
 async function boot(){
   try{
     const info=await api('/api/boot');state.csrf=info.csrf;state.version=info.version||state.version;
+    state.sharedEnabled=info.shared_enabled===true;
     state.releaseTrust=['pinned','legacy-development','invalid'].includes(info.release_trust)?info.release_trust:'unknown';
     $('.welcome-build').textContent='HUB / '+state.version;$('.footer-muted').textContent='· HUB BUILD '+state.version;
     // Show the welcome as soon as local preferences load, before remote catalog checks.
@@ -182,7 +183,8 @@ async function refresh(silent=false,snapshot=null){
     if(activeJob && (!state.job || !busy())){state.job=activeJob;startInstallPolling()}
     state.apiURL=device.api_url||'';state.email=device.email||'';state.signedIn=!!device.signed_in;
     state.products=store.products||[];state.source=store.source||'offline';state.reason=store.reason||'';
-    if(state.signedIn&&state.source==='live'){
+    if(state.sharedEnabled){await refreshShared();state.account=null;state.signedIn=false;state.email='';}
+    else if(state.signedIn&&state.source==='live'){
       try{state.account=await api('/api/account')}catch(err){state.account=null;if(!silent)toast('License status unavailable: '+err.message,true)}
     }else state.account=null;
     render();if(welcomeVisible() && state.welcomeMode==='intro')renderWelcome();if(!silent)toast(state.source==='live'?'Catalog checked — up to date':'Showing the preview catalog');
@@ -203,6 +205,7 @@ function status(p){
   return {name:'In development',class:'muted'};
 }
 function actionFor(p){
+ if(state.sharedEnabled)return {label:'View shared account',action:'shared-account',disabled:false};
   const local=state.installed[p.slug];
   if(p.kind!=='plugin')return {label:'Delivery not available',action:'',disabled:true};
   if(!available(p))return {label:'Not released yet',action:'',disabled:true};
@@ -299,7 +302,49 @@ function installedPage(){
   }).join('')}</div>`:`<div class="empty-state roomy"><span class="empty-icon">⬡</span><h3>Your collection starts here.</h3><p>When verified Skelly VST3 builds are published, you can install and manage them in one place. Your current catalog is ${live?'connected':'in preview mode'}.</p><button class="action-button" data-action="discover">Discover Skelly software ↗</button></div>`}
   ${activityPanel()}<p class="muted-note">Close your DAW before updating or uninstalling. You may need to rescan plugins in FL Studio or restart another host to see changes.</p></div>`;
 }
+
+async function refreshShared(){
+ try{
+  state.sharedStatus=await api('/api/shared/status');
+  state.sharedLibrary=state.sharedStatus.signed_in?await api('/api/shared/library'):null;
+ }catch(e){state.sharedLibrary=null;toast(e.message,true);}
+}
+async function sharedAction(action){
+ try{
+  state.sharedStatus=await api('/api/shared/'+action,'POST',{});
+  state.sharedLibrary=null;
+  if(state.sharedStatus.signed_in)state.sharedLibrary=await api('/api/shared/library');
+  render();
+ }catch(e){toast(e.message,true);await refreshShared();render();}
+}
+function sharedLicensesPage(){
+ const s=state.sharedStatus||{},lib=state.sharedLibrary;
+ const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((v||0)/100);
+ let html='<div class="view-content"><header class="page-header"><div class="eyebrow">SHARED SKELLY ACCOUNT</div><h1>One account. All Skelly.</h1><p>Secure browser passkeys, your product library and referral rewards.</p></header>';
+ html+='<section class="surface settings-card"><h3>'+ (s.signed_in?'Connected to Skell License':'Connect your account')+'</h3>';
+ if(s.pending){
+   html+='<p>Compare the code in your browser with this code. Only approve a sign-in you initiated.</p><div class="shared-code">'+escapeHTML(s.code||'')+'</div>';
+   const target=s.approval_url||'';
+   if(/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/hub\/approve#[a-f0-9]{64}$/.test(target))html+='<a class="action-button full" href="'+escapeHTML(target)+'" target="_blank" rel="noopener noreferrer">Open secure passkey approval ↗</a>';
+   html+='<button class="action-button full" data-action="shared-complete">I approved · finish connecting</button><button class="modal-switch" data-action="shared-cancel">Cancel request</button>';
+ }else if(s.signed_in){
+   html+='<p>Shared session is held in memory by the native Hub, not in this web page. Existing offline licenses remain unchanged.</p><button class="action-button full" data-action="shared-refresh">Refresh my library</button><button class="modal-switch" data-action="shared-logout">Sign out</button>';
+ }else{
+   html+='<p>Use an existing registered Skelly passkey. No password or browser session is transferred to the Hub.</p><button class="action-button full" data-action="shared-begin">Connect with passkey →</button>';
+ }
+ html+='<p class="hint">Development integration: production installation, new account enrollment and payment checkout are not enabled here.</p></section>';
+ if(lib){
+  html+='<div class="license-layout"><section class="surface"><div class="eyebrow">ACCOUNT</div><h3>'+(lib.founder?'Founder':'Customer')+'</h3><p>'+ (lib.founder?'Complimentary entitlements are read from the same ownership ledger.':'Ownership is retrieved from the shared Store ledger.')+'</p></section><section class="surface"><div class="eyebrow">BRING A FRIEND</div><h3>'+money(lib.available_credit_cents)+'</h3><p>'+money(lib.pending_credit_cents)+' pending · '+money(lib.reserved_credit_cents)+' reserved</p><p>Referral code: <code class="shared-referral">'+escapeHTML(lib.referral_code||'')+'</code></p></section></div>';
+  html+='<div class="section-head"><div><h2>My product library</h2><p>Actual shared ownership, not the local preview catalog.</p></div></div><section class="surface shared-products">';
+  for(const p of lib.products||[]){html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span></article>';}
+  if(!lib.products?.length)html+='<p>No products configured in this shared catalog.</p>';
+  html+='</section>';
+ }
+ return html+'</div>';
+}
+
 function licensesPage(){
+ if(state.sharedEnabled)return sharedLicensesPage();
  const records=state.account?.entitlements?Object.entries(state.account.entitlements).filter(([,x])=>x.plan!=='none'):[];
  return `<div class="view-content"><header class="page-header"><div class="eyebrow">YOUR SKELLY ACCOUNT</div><h1>Licenses, made simple.</h1><p>Keep track of trials, purchases and the devices linked to your products.</p></header>${banner()}
  <div class="license-layout"><section class="surface"><div class="surface-icon">◇</div><h3>${state.signedIn?'Your account':'One account, every Skelly product.'}</h3><p>${state.signedIn?`Signed in as <strong>${escapeHTML(state.email)}</strong>.`: 'Sign in to unlock purchases, start trials and activate devices.'}</p><button class="action-button full" data-action="${state.signedIn?'logout':'signin'}">${state.signedIn?'Sign out':'Sign in or create account'} →</button><div class="help-steps"><strong>GOOD TO KNOW</strong><p>Free plugins don't need a purchase. A trial begins only when you start it, and you won't be charged automatically. Paid license activation currently allows up to two devices.</p></div></section>
@@ -349,8 +394,10 @@ function render(){
   $('#account-sub').textContent=state.signedIn?'Manage your licenses':'Your creative identity';
   $('#top-account-btn').innerHTML=state.signedIn?'MY ACCOUNT <span>→</span>':'SIGN IN <span>→</span>';
   const jobBtn=$('#job-status');jobBtn.hidden=!busy();if(busy())jobBtn.textContent=`↓ ${state.job.percent||0}% · Installing`;
+  if(state.sharedEnabled){$('#account-name').textContent=state.sharedStatus?.signed_in?'SKELLY ACCOUNT':'CONNECT ACCOUNT';$('#account-sub').textContent=state.sharedStatus?.signed_in?'Shared library':'Passkey sign-in';$('#top-account-btn').textContent=state.sharedStatus?.signed_in?'MY ACCOUNT →':'CONNECT →';}
   const pages={home,discover,installed:installedPage,licenses:licensesPage,help:helpPage,settings:settingsPage};
   $('#app-content').innerHTML=(pages[state.page]||home)();
+  if(state.sharedEnabled&&state.page==='settings'){const form=$('#settings-form');if(form){form.hidden=true;const hint=document.createElement('p');hint.className='hint';hint.textContent='Shared HTTPS authority is pinned by this development build. Legacy connection settings are preserved but disabled.';form.after(hint);}}
   if(refocus){
     const replacement=document.getElementById(refocus);
     if(replacement){
@@ -370,6 +417,7 @@ function closeDialog(){
   if(returnFocus?.isConnected)returnFocus.focus();returnFocus=null;
 }
 function authDialog(mode='login'){
+ if(state.sharedEnabled){setPage('licenses');return;}
   dialog(`<div class="dialog-header"><h2>${mode==='login'?'Welcome back.':'Join the Skelly universe.'}</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc">${mode==='login'?'Sign in to manage your purchases, trials and plugins.':'Create one account for the Skelly products you own.'}</p>
   <form id="auth-form" data-mode="${mode}"><label class="field-label" for="auth-email">EMAIL</label><input id="auth-email" class="input" type="email" name="email" autocomplete="username" required autofocus placeholder="you@example.com" value="${escapeHTML(state.email)}"><label class="field-label" for="auth-password">${mode==='login'?'PASSWORD':'PASSWORD · AT LEAST 12 CHARACTERS'}</label><input id="auth-password" class="input" type="password" name="password" autocomplete="${mode==='login'?'current-password':'new-password'}" ${mode==='login'?'':'minlength="12"'} required><button class="action-button full" type="submit">${mode==='login'?'Sign in':'Create account'} →</button></form><button class="modal-switch" data-action="${mode==='login'?'create-account':'signin'}">${mode==='login'?'New here? Create an account':'Already have an account? Sign in'}</button>`);
 }
@@ -510,6 +558,12 @@ async function onAction(action,slug){
     case 'saved-page':state.filter='saved';state.query='';setPage('discover');return;
     case 'available-page':state.filter='available';state.query='';setPage('discover');return;
     case 'open-welcome':openWelcome();return;
+    case 'shared-account':setPage('licenses');return;
+    case 'shared-begin':await sharedAction('begin');return;
+    case 'shared-complete':await sharedAction('complete');return;
+    case 'shared-cancel':await sharedAction('cancel');return;
+    case 'shared-logout':await sharedAction('logout');return;
+    case 'shared-refresh':await refreshShared();render();return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;
     case 'details':details(slug);return;

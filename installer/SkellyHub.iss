@@ -1,5 +1,5 @@
 #define AppName "Skelly Hub"
-#define AppVersion "0.12.1-dev"
+#define AppVersion "0.12.2-dev"
 #define AppPublisher "Skelly Software"
 
 [Setup]
