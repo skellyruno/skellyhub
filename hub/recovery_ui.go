@@ -29,13 +29,13 @@ func selfRecoveryPolicy()(core.ApplicationPolicy,error){
 
 func (a *Hub) handleRecoveryReport(w http.ResponseWriter,r *http.Request){
  // POST under existing local request-token boundary. No mutation or inputs.
- if runtime.GOOS!="windows"{jsonResponse(w,200,map[string]string{"status":"not_configured"});return}
- policy,e:=selfRecoveryPolicy();if e!=nil{jsonResponse(w,200,map[string]string{"status":"not_configured"});return}
+ a.mu.Lock();configRecovered:=a.startupWarning!="";a.mu.Unlock()
+ if runtime.GOOS!="windows"{jsonResponse(w,200,map[string]any{"status":"not_configured","configuration_review":configRecovered});return}
+ policy,e:=selfRecoveryPolicy();if e!=nil{jsonResponse(w,200,map[string]any{"status":"not_configured","configuration_review":configRecovered});return}
  home,e:=os.UserConfigDir();if e!=nil{jsonError(w,503,"Recovery store unavailable");return}
  root:=filepath.Join(home,"Skelly","ApplicationStore",hex.EncodeToString(policy.Product[:]))
- if _,e=os.Lstat(root);os.IsNotExist(e){jsonResponse(w,200,map[string]string{"status":"not_initialized"});return}else if e!=nil{jsonError(w,503,"Recovery store unavailable");return}
+ if _,e=os.Lstat(root);os.IsNotExist(e){jsonResponse(w,200,map[string]any{"status":"not_initialized","configuration_review":configRecovered});return}else if e!=nil{jsonError(w,503,"Recovery store unavailable");return}
  report,e:=core.InspectApplicationRecovery(root,policy)
  if e!=nil{jsonError(w,409,"Recovery inspection requires review; no application changed");return}
- a.mu.Lock();configRecovered:=a.startupWarning!="";a.mu.Unlock()
  jsonResponse(w,200,struct{core.RecoveryReport;ConfigurationReview bool `json:"configuration_review"`}{report,configRecovered})
 }

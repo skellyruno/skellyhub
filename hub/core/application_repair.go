@@ -37,9 +37,9 @@ func PrepareSelectedApplicationRepair(root string,policy ApplicationPolicy)(Stag
 func openRecoveryArchive(root string,policy ApplicationPolicy,ref ApplicationRef)(*os.File,[]byte,error){
  if !validAppRef(ref){return nil,nil,errors.New("invalid recovery identity")}
  versions:=filepath.Join(root,"versions")
- if err=plainDirectory(versions);err!=nil{return nil,nil,err}
+ if err:=plainDirectory(versions);err!=nil{return nil,nil,err}
  dir:=filepath.Join(versions,hex.EncodeToString(policy.Product[:])+"-"+ref.Version+"-"+ref.SHA)
- if err=plainDirectory(dir);err!=nil{return nil,nil,err}
+ if err:=plainDirectory(dir);err!=nil{return nil,nil,err}
  meta,err:=openPlain(filepath.Join(dir,"manifest.bin"));if err!=nil{return nil,nil,err}
  raw,err:=io.ReadAll(io.LimitReader(meta,513));closeErr:=meta.Close()
  if err!=nil{return nil,nil,err};if closeErr!=nil{return nil,nil,closeErr}
