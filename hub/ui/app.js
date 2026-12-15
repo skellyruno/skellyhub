@@ -2,7 +2,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
   job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
@@ -99,8 +99,8 @@ function startHeartbeat(){
   });
 }
 const saved = slug => state.favorites.includes(slug);
-const updated = p => state.source==='live' && !!(state.installed[p.slug] && p.release && state.installed[p.slug].version!==p.release.version);
-const updateCount = () => state.products.filter(updated).length;
+const updated = p => state.sharedEnabled?sharedUpdateInfo(p.slug).kind==='update':state.source==='live' && !!(state.installed[p.slug] && p.release && compareStableVersions(p.release.version,state.installed[p.slug].version)===1);
+const updateCount = () => state.sharedEnabled?Object.keys(state.installed).filter(slug=>sharedUpdateInfo(slug).kind==='update').length:state.products.filter(updated).length;
 const available = p => state.source==='live' && !!p.release && p.kind==='plugin' && p.tier!=='unconfigured';
 const busy = () => state.job && ['queued','running'].includes(state.job.state);
 const formatDate = d => d ? new Date(d * 1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : 'Not published';
@@ -188,7 +188,7 @@ async function refresh(silent=false,snapshot=null){
     else if(state.signedIn&&state.source==='live'){
       try{state.account=await api('/api/account')}catch(err){state.account=null;if(!silent)toast('License status unavailable: '+err.message,true)}
     }else state.account=null;
-    render();if(welcomeVisible() && state.welcomeMode==='intro')renderWelcome();if(!silent)toast(state.source==='live'?'Catalog checked — up to date':'Showing the preview catalog');
+    render();if(welcomeVisible() && state.welcomeMode==='intro')renderWelcome();if(!silent)toast(state.sharedEnabled?(sharedFresh()?'Shared release library checked':'Shared update check unavailable'):state.source==='live'?'Catalog checked':'Showing the preview catalog');
   }catch(err){toast('Could not refresh: '+err.message,true);render()}
   finally{state.refreshing=false;if(refreshBtn){refreshBtn.classList.remove('is-loading');refreshBtn.disabled=false;refreshBtn.removeAttribute('aria-busy')}}
 }
@@ -244,7 +244,7 @@ function workspacePulse(){
  const installed=Object.keys(state.installed).length;
  return `<section class="workspace-pulse" aria-label="Workspace overview"><div class="pulse-title"><span class="pulse-glyph" aria-hidden="true">✳</span><span><strong>WORKSPACE STATUS</strong><small>${state.source==='live'?'Connected to releases':'Offline-first preview'}</small></span></div><div class="pulse-items"><div><small>LIBRARY</small><strong>${installed} installed</strong></div><div><small>RELEASES</small><strong>${state.source==='live'?ready+' available':'Not connected'}</strong></div><div><small>NEXT STEP</small><button class="pulse-link" data-action="${installed?'installed':'discover'}">${installed?'Manage library':'Explore catalog'} ↗</button></div></div></section>`;
 }
-function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${state.source==='live'?updateCount():'—'}</strong><small>${state.source==='live'?'Updates available':'Updates unverified'}</small></div></div></div>`}
+function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${(state.sharedEnabled?sharedFresh():state.source==='live')?updateCount():'—'}</strong><small>${(state.sharedEnabled?sharedFresh():state.source==='live')?'Updates available':'Updates unverified'}</small></div></div></div>`}
 function home(){
   const favorites=state.products.filter(p=>saved(p.slug)).slice(0,3);
   const featured=state.products.filter(p=>['skellytune-mini','skelly-deesser','skellymotion','checkmate'].includes(p.slug)).slice(0,4);
@@ -298,8 +298,8 @@ function installedPage(){
   const entries=Object.values(state.installed),live=state.source==='live';
   return `<div class="view-content"><header class="page-header row-header"><div><div class="eyebrow">YOUR LOCAL LIBRARY</div><h1>My plugins.</h1><p>Installed VST3 bundles managed by Skelly Hub on this Windows account.</p></div><button class="outline-button" data-action="refresh">↻ Check for updates</button></header>${banner()}
   ${entries.length?`<div class="detail-list">${entries.map(i=>{
-   const p=product(i.slug),upd=p&&updated(p),repo=p?safeRepo(p.repo):'';
-   return `<article class="detail-card"><div class="detail-info">${circle(p||{slug:i.slug,kind:'plugin'})}<div><h3>${escapeHTML(p?.name||i.slug)}</h3><span class="release-status ${upd?'update':'installed'}"><i></i>${upd?'Update available':live?'Installed · no newer catalog version':'Installed · update check unavailable'}</span><p>Version ${escapeHTML(i.version)} · ${escapeHTML(i.installed_at||'install date unknown')}</p><p class="pathline">${escapeHTML(i.path||'Managed install path unavailable')}</p></div></div><div class="detail-actions">${upd?`<button class="action-button" data-action="install" data-slug="${escapeHTML(i.slug)}">Update to ${escapeHTML(p.release.version)}</button>`:''}<button class="outline-button" data-action="uninstall" data-slug="${escapeHTML(i.slug)}">Uninstall</button>${repo?`<a class="more-button" href="${escapeHTML(repo)}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">↗</a>`:''}</div></article>`;
+   const p=product(i.slug),shared=state.sharedLibrary?.products?.find(p=>p.slug===i.slug),u=state.sharedEnabled?sharedUpdateInfo(i.slug):null,upd=u?u.kind==='update':p&&updated(p),repo=p?safeRepo(p.repo):'';
+   return `<article class="detail-card"><div class="detail-info">${circle(p||{slug:i.slug,kind:'plugin'})}<div><h3>${escapeHTML(shared?.name||p?.name||i.slug)}</h3><span class="release-status ${upd?'update':'installed'}"><i></i>${u?escapeHTML(u.label):upd?'Update available':live?'Installed · no newer catalog version':'Installed · update check unavailable'}</span><p>Version ${escapeHTML(i.version)} · ${escapeHTML(i.installed_at||'install date unknown')}</p><p class="pathline">${escapeHTML(i.path||'Managed install path unavailable')}</p></div></div><div class="detail-actions">${u?sharedInstallButton(i.slug):upd?`<button class="action-button" data-action="install" data-slug="${escapeHTML(i.slug)}">Update to ${escapeHTML(p.release.version)}</button>`:''}<button class="outline-button" data-action="uninstall" data-slug="${escapeHTML(i.slug)}">Uninstall</button>${repo?`<a class="more-button" href="${escapeHTML(repo)}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">↗</a>`:''}</div></article>`;
   }).join('')}</div>`:`<div class="empty-state roomy"><span class="empty-icon">⬡</span><h3>Your collection starts here.</h3><p>When verified Skelly VST3 builds are published, you can install and manage them in one place. Your current catalog is ${live?'connected':'in preview mode'}.</p><button class="action-button" data-action="discover">Discover Skelly software ↗</button></div>`}
   ${activityPanel()}<p class="muted-note">Close your DAW before updating or uninstalling. You may need to rescan plugins in FL Studio or restart another host to see changes.</p></div>`;
 }
@@ -308,19 +308,49 @@ async function refreshShared(){
  try{
   state.sharedStatus=await api('/api/shared/status');
   state.sharedLibrary=state.sharedStatus.signed_in?await api('/api/shared/library'):null;
- }catch(e){state.sharedLibrary=null;toast(e.message,true);}
+  state.sharedCheckedAt=state.sharedLibrary?Date.now():0;
+ }catch(e){state.sharedLibrary=null;state.sharedCheckedAt=0;toast(e.message,true);}
 }
 async function sharedAction(action){
  try{
   state.sharedStatus=await api('/api/shared/'+action,'POST',{});
-  state.sharedLibrary=null;
-  if(state.sharedStatus.signed_in)state.sharedLibrary=await api('/api/shared/library');
+  state.sharedLibrary=null;state.sharedCheckedAt=0;
+  if(state.sharedStatus.signed_in){state.sharedLibrary=await api('/api/shared/library');state.sharedCheckedAt=Date.now();}
   render();
  }catch(e){toast(e.message,true);await refreshShared();render();}
 }
+// Compare canonical stable versions numerically. Legacy/prerelease versions
+// require review instead of assuming an available release is an upgrade.
+function stableParts(v){
+ if(typeof v!=='string'||!/^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/.test(v))return null;
+ const n=v.split('.').map(Number);return n.every(x=>x<=4294967295)?n:null;
+}
+function compareStableVersions(a,b){
+ const x=stableParts(a),y=stableParts(b);if(!x||!y)return null;
+ for(let i=0;i<3;i++){if(x[i]>y[i])return 1;if(x[i]<y[i])return -1}return 0;
+}
 function latestSharedRelease(versions){
- if(!Array.isArray(versions)||!versions.length)return '';
- return versions.slice().sort((a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]})[0];
+ if(!Array.isArray(versions)||!versions.length||versions.length>32||versions.some(v=>!stableParts(v)))return '';
+ return versions.reduce((a,b)=>compareStableVersions(a,b)===1?a:b);
+}
+function sharedFresh(){return !!state.sharedLibrary&&!!state.sharedStatus?.signed_in&&Date.now()>=state.sharedCheckedAt&&Date.now()-state.sharedCheckedAt<15*60*1000}
+function sharedUpdateInfo(slug){
+ const p=state.sharedLibrary?.products?.find(p=>p.slug===slug),local=state.installed[slug];
+ if(!sharedFresh()||!p)return {kind:'unknown',label:'Update check unavailable',version:''};
+ if(p.tier!=='paid'||!p.owned)return {kind:'unknown',label:p.tier==='free'?'Free delivery not configured':'Ownership required',version:''};
+ const version=latestSharedRelease(p.release_versions);
+ if(!version)return {kind:'unavailable',label:'No eligible release available',version:''};
+ if(!local)return {kind:'install',label:'Install '+version,version};
+ const cmp=compareStableVersions(version,local.version);
+ if(cmp===null)return {kind:'review',label:'Installed version requires review',version:''};
+ if(cmp<0)return {kind:'ahead',label:'Installed version is newer than available release',version:''};
+ return {kind:cmp>0?'update':'current',label:cmp>0?'Update to '+version:'Up to date',version};
+}
+function sharedInstallButton(slug,allowInstall=false){
+ const u=sharedUpdateInfo(slug);
+ if(!state.sharedStatus?.native_activation||!(u.kind==='update'||allowInstall&&u.kind==='install'||allowInstall&&u.kind==='current'))return '';
+ const label=u.kind==='current'?'Reinstall '+u.version:u.label;
+ return '<button class="action-button" data-action="shared-install" data-slug="'+escapeHTML(slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(label)+'</button>';
 }
 function sharedLicensesPage(){
  const s=state.sharedStatus||{},lib=state.sharedLibrary;
@@ -333,15 +363,15 @@ function sharedLicensesPage(){
    if(/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/hub\/approve#[a-f0-9]{64}$/.test(target))html+='<a class="action-button full" href="'+escapeHTML(target)+'" target="_blank" rel="noopener noreferrer">Open secure passkey approval ↗</a>';
    html+='<button class="action-button full" data-action="shared-complete">I approved · finish connecting</button><button class="modal-switch" data-action="shared-cancel">Cancel request</button>';
  }else if(s.signed_in){
-   html+='<p>Shared session is held in memory by the native Hub, not in this web page. Existing offline licenses remain unchanged.</p><button class="action-button full" data-action="shared-refresh">Refresh my library</button><button class="modal-switch" data-action="shared-logout">Sign out</button>';
+   html+='<p>Shared session is held in memory by the native Hub, not in this web page. Existing offline licenses remain unchanged.</p><button class="action-button full" data-action="shared-refresh">Check for updates</button><button class="modal-switch" data-action="shared-logout">Sign out</button>';
  }else{
    html+='<p>Use an existing registered Skelly passkey. No password or browser session is transferred to the Hub.</p><button class="action-button full" data-action="shared-begin">Connect with passkey →</button>';
  }
  html+='<p class="hint">Development integration: signed installation requires pinned Windows trust and a qualified release. New-account enrollment and payment checkout are not enabled here.</p></section>';
  if(lib){
   html+='<div class="license-layout"><section class="surface"><div class="eyebrow">ACCOUNT</div><h3>'+(lib.founder?'Founder':'Customer')+'</h3><p>'+ (lib.founder?'Complimentary entitlements are read from the same ownership ledger.':'Ownership is retrieved from the shared Store ledger.')+'</p></section><section class="surface"><div class="eyebrow">BRING A FRIEND</div><h3>'+money(lib.available_credit_cents)+'</h3><p>'+money(lib.pending_credit_cents)+' pending · '+money(lib.reserved_credit_cents)+' reserved</p><p>Referral code: <code class="shared-referral">'+escapeHTML(lib.referral_code||'')+'</code></p></section></div>';
-  html+='<div class="section-head"><div><h2>My product library</h2><p>Actual shared ownership, not the local preview catalog.</p></div></div><section class="surface shared-products">';
-  for(const p of lib.products||[]){const latest=latestSharedRelease(p.release_versions);html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+(s.native_activation&&p.owned&&p.tier==='paid'&&latest?'<button class="action-button" data-action="shared-install" data-slug="'+escapeHTML(p.slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(state.installed[p.slug]?.version===latest?'Reinstall '+latest:state.installed[p.slug]?'Update to '+latest:'Install '+latest)+'</button>':'')+'</article>';}
+  html+='<div class="section-head"><div><h2>My product library</h2><p>Shared ownership and eligible versions. Close your DAW before installing or updating.</p></div></div><section class="surface shared-products">';
+  for(const p of lib.products||[]){const u=sharedUpdateInfo(p.slug);html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p>'+ (state.installed[p.slug]?'<p class="shared-update-label">'+escapeHTML(u.label)+'</p>':'')+'</div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+sharedInstallButton(p.slug,true)+'</article>';}
   if(!lib.products?.length)html+='<p>No products configured in this shared catalog.</p>';
   html+='</section>';
  }
@@ -569,7 +599,7 @@ async function onAction(action,slug){
     case 'shared-cancel':await sharedAction('cancel');return;
     case 'shared-logout':await sharedAction('logout');return;
     case 'shared-refresh':await refreshShared();render();return;
-    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const p=state.sharedLibrary?.products?.find(p=>p.slug===slug);const version=latestSharedRelease(p?.release_versions);if(!version)return;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const u=sharedUpdateInfo(slug);if(!state.sharedStatus?.native_activation||!['install','update','current'].includes(u.kind)){toast('Check the shared library before installing',true);return}const version=u.version;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
     case 'shared-activate':if(state.sharedActivationBusy||busy())return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;

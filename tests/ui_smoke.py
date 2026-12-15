@@ -309,6 +309,28 @@ def main():
         shared.locator('[data-action=shared-activate]').click()
         shared.wait_for_function("window.__activation?.slug==='paid'")
         shared.wait_for_function("state.sharedActivationBusy===false")
+        # A receipt older than the release gets an update; a newer or ambiguous
+        # receipt must never get a downgrade/reinstall action.
+        shared.evaluate("""() => {
+          state.installed.paid={slug:'paid',version:'1.2.3',path:'Fixture.vst3'};
+          render();
+        }""")
+        assert shared.evaluate('updateCount()')==1
+        assert 'Update to 1.10.0' in shared.locator('[data-action=shared-install]').inner_text()
+        shared.evaluate("state.installed.paid.version='2.0.0';render()")
+        assert shared.evaluate('updateCount()')==0
+        assert shared.locator('[data-action=shared-install]').count()==0
+        shared.evaluate("state.installed.paid.version='legacy';render()")
+        assert shared.locator('[data-action=shared-install]').count()==0
+        shared.evaluate("state.installed.paid.version='1.10.0';render()")
+        assert 'Reinstall' in shared.locator('[data-action=shared-install]').inner_text()
+        shared.evaluate("state.installed.paid.version='1.2.3';setPage('installed')")
+        assert shared.locator('[data-action=shared-install]').count()==1
+        assert 'Update to 1.10.0' in shared.locator('[data-action=shared-install]').inner_text()
+        shared.evaluate("state.sharedCheckedAt=0;render()")
+        assert shared.locator('[data-action=shared-install]').count()==0
+        shared.evaluate("state.sharedCheckedAt=Date.now();setPage('licenses')")
+        shared.screenshot(path=str(ROOT/'screenshot_shared_updates_fixture.png'))
         shared.screenshot(path=str(ROOT/'screenshot_shared_library_fixture.png'))
         shared.set_viewport_size({'width':390,'height':844})
         assert shared.evaluate('document.documentElement.scrollWidth<=innerWidth')
