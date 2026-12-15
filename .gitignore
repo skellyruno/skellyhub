@@ -1,0 +1,13 @@
+.env
+instance/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+hub_data/
+dist/
+.vscode/
+.idea/
+server/data/
+*.license
+private_ed25519_seed
