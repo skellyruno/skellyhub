@@ -77,6 +77,17 @@ jobs:
             $flags += " -X main.defaultServerURL=$env:SKELLY_PUBLIC_API_URL"
           }
           go build -trimpath -ldflags $flags -o ../dist/SkellyHub.exe .
+      - name: Build independent staging helper (unprovisioned)
+        working-directory: hub
+        shell: pwsh
+        run: |
+          go build -trimpath -o ../dist/SkellUpdate.exe ./cmd/skellupdate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ../dist/SkellUpdate.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ../dist/SkellUpdate.exe inspect-interrupted
+          if ($LASTEXITCODE -eq 0) { throw 'Unprovisioned helper unexpectedly enabled' }
+          exit 0
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -94,5 +105,6 @@ jobs:
           path: |
             dist/SkellyHub.exe
             dist/SkellyHubSetup.exe
+            dist/SkellUpdate.exe
           if-no-files-found: error
           retention-days: 30
