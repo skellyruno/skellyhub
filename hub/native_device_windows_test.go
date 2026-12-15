@@ -9,6 +9,8 @@ import (
  "crypto/sha256"
  "encoding/binary"
  "encoding/hex"
+ "os"
+ "os/exec"
  "syscall"
  "testing"
  "unsafe"
@@ -53,4 +55,39 @@ func TestNativeCNGAndDPAPILicense(t *testing.T){
  if _,err=sealLicense(sealed,wrong[:],false);err==nil{t.Fatal("DPAPI wrong product accepted")}
  sealed[len(sealed)/2]^=1
  if _,err=sealLicense(sealed,id[:],false);err==nil{t.Fatal("DPAPI tamper accepted")}
+}
+
+// Opt-in hosted Windows gate: Go stores a fixture token, the actual C++
+// SkellCore consumer opens the same key and registry value, verifies and
+// rewrites it, then Go independently verifies the round trip.
+func TestSkellCoreRegistryInterop(t *testing.T){
+ consumer:=os.Getenv("SKELL_CPP_LICENSE_CONSUMER")
+ if consumer==""{t.Skip("requires compiled SkellCore Windows consumer")}
+ if os.Getenv("GITHUB_ACTIONS")!="true"{t.Fatal("Registry interoperability fixture is restricted to hosted CI")}
+ var id [16]byte;if _,err:=rand.Read(id[:]);err!=nil{t.Fatal(err)}
+ name:="SkellLicense.v1.qa-interop-"+hex.EncodeToString(id[:])
+ d,err:=openWindowsDevice("software",name,true);if err!=nil{t.Fatal(err)}
+ defer func(){
+  r,_,_:=cng.NewProc("NCryptDeleteKey").Call(d.key,cngSilent)
+  if r==0{d.key=0}else{t.Errorf("QA key cleanup: %x",r)}
+  d.Close()
+ }()
+ if _,err=readRegistryLicense(licenseRegistryPath,id[:]);err!=syscall.ERROR_FILE_NOT_FOUND{t.Fatal("QA product unexpectedly exists or inaccessible",err)}
+ issuer,priv,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+ raw:=make([]byte,76);copy(raw,[]byte("SKELLIC1"));binary.BigEndian.PutUint32(raw[8:12],7);copy(raw[12:28],id[:]);raw[28]=1
+ digest:=sha256.Sum256(append([]byte("SKELL-DEVICE-P256-V1\x00"),d.PublicKey()...));copy(raw[44:76],digest[:]);raw=append(raw,ed25519.Sign(priv,raw)...)
+ keys:=map[uint32]ed25519.PublicKey{7:issuer}
+ if err=writeRegistryLicense(licenseRegistryPath,id[:],raw,d,keys);err!=nil{t.Fatal(err)}
+ defer func(){
+  var h syscall.Handle
+  if err:=syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER,wstr(licenseRegistryPath),0,syscall.KEY_SET_VALUE,&h);err!=nil{t.Error(err);return}
+  defer syscall.RegCloseKey(h)
+  r,_,_:=registry.NewProc("RegDeleteValueW").Call(uintptr(h),uintptr(unsafe.Pointer(wstr(hex.EncodeToString(id[:])))))
+  if r!=0{t.Errorf("QA value cleanup: %d",r)}
+ }()
+ cmd:=exec.Command(consumer,name,hex.EncodeToString(id[:]),hex.EncodeToString(issuer))
+ if out,err:=cmd.CombinedOutput();err!=nil{t.Fatalf("C++ registry verification: %v %s",err,out)}else{t.Log(string(out))}
+ loaded,err:=readRegistryLicense(licenseRegistryPath,id[:]);if err!=nil||!bytes.Equal(loaded,raw){t.Fatal("Go could not read C++-saved token",err)}
+ if err=verifyLocalDevice(loaded,id[:],d,keys);err!=nil{t.Fatal(err)}
+ t.Log("Go -> C++ SkellCore -> Go registry and persisted CNG interoperability passed")
 }

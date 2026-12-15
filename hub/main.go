@@ -32,7 +32,7 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.3-dev"
+const HubVersion = "0.12.4-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.
@@ -196,6 +196,7 @@ func newHub() (*Hub, error) {
 		a.cfg.APIURL = ""
 		a.cfg.ProtectedToken = ""
 	}
+	a.recoverInterrupted()
 	a.mu.Lock()
 	err = a.saveLocked()
 	a.mu.Unlock()
@@ -206,11 +207,11 @@ func (a *Hub) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(a.root, "settings.tmp")
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(a.root, "settings.json"))
+	f,err:=os.CreateTemp(a.root,"settings-*.tmp");if err!=nil{return err}
+	tmp:=f.Name();defer os.Remove(tmp)
+	if _,err=f.Write(b);err==nil{err=f.Sync()}
+	closeErr:=f.Close();if err!=nil{return err};if closeErr!=nil{return closeErr}
+	return os.Rename(tmp,filepath.Join(a.root,"settings.json"))
 }
 func (a *Hub) token() string {
 	a.mu.Lock()
@@ -1410,6 +1411,7 @@ func launch(url string) error {
 func main() {
 	headless := flag.Bool("headless", false, "Do not open a window; print localhost URL for testing")
 	flag.Parse()
+	unlock,err:=core.LockHubProfile(homeDir());if err!=nil{log.Fatal(err)};defer unlock()
 	a, err := newHub()
 	if err != nil {
 		log.Fatal(err)

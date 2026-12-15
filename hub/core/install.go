@@ -200,6 +200,16 @@ func InstallVST3ForBundle(zipPath, expectedSHA, targetDir, expectedBundle string
 // InstallVST3Opened consumes the original verified download descriptor. The
 // caller owns the handle. New installs refuse replacing an unmanaged bundle.
 func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string, replaceExisting bool, commit func(path string) error) (string,error) {
+	return installOpened(f,expectedSHA,targetDir,expectedBundle,replaceExisting,nil,commit)
+}
+
+// Journaled lane is used by the signed installer, with the prior receipt SHA.
+func InstallVST3OpenedJournaled(f *os.File, expectedSHA,targetDir,expectedBundle,priorSHA string, replaceExisting bool,commit func(string)error)(string,error){
+ if commit==nil||replaceExisting!=(priorSHA!=""){return "",errors.New("Journaled install requires receipt identity")}
+ j:=installIntent{expectedBundle,strings.ToLower(priorSHA),strings.ToLower(expectedSHA)}
+ return installOpened(f,expectedSHA,targetDir,expectedBundle,replaceExisting,&j,commit)
+}
+func installOpened(f *os.File, expectedSHA,targetDir,expectedBundle string, replaceExisting bool,journal *installIntent,commit func(string)error)(string,error){
 	if f==nil {return "", errors.New("Missing verified archive")}
 	size, err := verifyPackage(f, expectedSHA)
 	if err != nil {
@@ -219,6 +229,8 @@ func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return "", err
 	}
+	unlock,err:=lockDirectory(targetDir,".skelly-install.lock");if err!=nil{return "",err};defer unlock()
+	if err=requireCleanInstallRoot(targetDir);err!=nil{return "",err}
 	stage, err := os.MkdirTemp(targetDir, ".skelly-staging-")
 	if err != nil {
 		return "", err
@@ -267,6 +279,7 @@ func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string
 			return "", err
 		}
 		copied, cpErr := io.Copy(out, io.LimitReader(src, int64(z.UncompressedSize64)+1))
+		if cpErr==nil&&journal!=nil{cpErr=out.Sync()}
 		closeErr := out.Close()
 		src.Close()
 		if cpErr != nil {
@@ -287,6 +300,7 @@ func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string
 	if err := os.MkdirAll(filepath.Dir(previous), 0700); err != nil {
 		return "", err
 	}
+	if journal!=nil {if err=recordInstallIntent(stage,*journal);err!=nil{return "",err}}
 	if _, err := os.Lstat(finalPath); err == nil {
 		if !replaceExisting {return "",errors.New("Existing unmanaged VST3 bundle refused")}
 		if err := os.Rename(finalPath, previous); err != nil {
@@ -353,6 +367,8 @@ func UninstallVST3WithCommit(targetDir, installedPath string, commit func() erro
 	if _, err := os.Lstat(installedPath); err != nil {
 		return fmt.Errorf("cannot uninstall a missing or inaccessible plugin; installation record retained: %w", err)
 	}
+	unlock,err:=lockDirectory(targetDir,".skelly-install.lock");if err!=nil{return err};defer unlock()
+	if err=requireCleanInstallRoot(targetDir);err!=nil{return err}
 	stage, err := os.MkdirTemp(targetDir, ".skelly-removing-")
 	if err != nil {
 		return err

@@ -58,7 +58,7 @@ func(a *Hub) installSharedStaged(slug string,f *os.File,m core.ReleaseManifest)e
   if other!=slug&&strings.EqualFold(filepath.Clean(r.Path),filepath.Clean(upcoming)){a.mu.Unlock();return errors.New("Another product owns this bundle path")}
  }
  a.mu.Unlock()
- _,err=core.InstallVST3Opened(f,sha,target,bundle,exists,func(path string)error{
+ _,err=core.InstallVST3OpenedJournaled(f,sha,target,bundle,prior.SHA,exists,func(path string)error{
   a.mu.Lock();defer a.mu.Unlock()
   a.cfg.Installed[slug]=Receipt{Slug:slug,Version:m.Version,Path:path,InstalledAt:time.Now().UTC().Format(time.RFC3339),SHA:sha}
   if err:=a.saveLocked();err!=nil{
