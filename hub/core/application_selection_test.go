@@ -11,6 +11,9 @@ import(
  "path/filepath"
  "testing"
  "time"
+ "fmt"
+ "runtime"
+ "strings"
 )
 func stagedSelectionFixture(t *testing.T,root string)(ApplicationPolicy,ApplicationRef,ApplicationRef){
  t.Helper()
@@ -85,4 +88,60 @@ func TestApplicationSelectionRequiresAuthorityAndIntactBaseline(t *testing.T){
  prior,_,e:=verifyAppRef(root,p,old);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(prior.Executable,[]byte("tampered"),0600);e!=nil{t.Fatal(e)}
  if _,e=RecoverApplicationSelection(root,p);e==nil{t.Fatal("corrupt active version accepted")}
+}
+
+
+// Execute the actual signed staged test executable, not an arbitrary command
+// from an archive. This controlled fixture has no real customer-data access.
+// Production application health requires its own reviewed isolated runner.
+func TestApplicationProbeFixture(t *testing.T){
+ mode:=os.Getenv("SKELL_HEALTH_FIXTURE_MODE")
+ if mode==""{t.Skip("child process fixture")}
+ if mode=="fail"{os.Exit(19)}
+ if mode=="hang"{time.Sleep(time.Minute);os.Exit(20)}
+ if mode!="healthy"{os.Exit(21)}
+ fmt.Println("SKELL-HEALTH-FIXTURE-OK:"+os.Getenv("SKELL_HEALTH_FIXTURE_NONCE"))
+ os.Exit(0)
+}
+func TestActualStagedApplicationLaunchHealth(t *testing.T){
+ binary,err:=os.Executable();if err!=nil{t.Fatal(err)}
+ image,err:=os.ReadFile(binary);if err!=nil{t.Fatal(err)}
+ pub,priv,err:=ed25519.GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
+ policy:=ApplicationPolicy{Platform:WindowsX64Application,Entry:"Probe.exe",Keys:map[uint32]ed25519.PublicKey{7:pub}};policy.Product[0]=9
+ root:=t.TempDir()
+ stage:=func(version string)ApplicationRef{
+  f,raw:=appFixture(t,policy,priv,version,map[string]string{"app/Probe.exe":string(image)})
+  a,e:=StageApplication(root,f,raw,policy);if e!=nil{t.Fatal(e)}
+  // Unix fixture needs execute permission; signed content stays unchanged.
+  if runtime.GOOS!="windows"{if e=os.Chmod(a.Executable,0700);e!=nil{t.Fatal(e)}}
+  return ApplicationRef{a.Version,a.SHA}
+ }
+ old:=stage("1.0.0");bad:=stage("2.0.0");slow:=stage("3.0.0");good:=stage("4.0.0")
+ disposable:=t.TempDir()
+ probe:=func(mode string)ApplicationHealth{
+  return func(ctx context.Context,a StagedApplication)error{
+   // Explicit fixture arguments, no shell, no production settings. The
+   // synthetic process cannot spawn child processes or use customer data.
+   if mode=="hang"{var cancel context.CancelFunc;ctx,cancel=context.WithTimeout(ctx,300*time.Millisecond);defer cancel()}
+   var nonce [16]byte;if _,e:=rand.Read(nonce[:]);e!=nil{return e}
+   token:=hex.EncodeToString(nonce[:])
+   cmd:=exec.CommandContext(ctx,a.Executable,"-test.run=^TestApplicationProbeFixture$")
+   cmd.Dir=disposable
+   cmd.Env=[]string{"SKELL_HEALTH_FIXTURE_MODE="+mode,"SKELL_HEALTH_FIXTURE_NONCE="+token,
+    "HOME="+disposable,"USERPROFILE="+disposable,"APPDATA="+disposable,"LOCALAPPDATA="+disposable,"TEMP="+disposable,"TMP="+disposable}
+   if runtime.GOOS=="windows"{cmd.Env=append(cmd.Env,"SYSTEMROOT="+os.Getenv("SYSTEMROOT"))}
+   cmd.WaitDelay=2*time.Second
+   out,e:=cmd.CombinedOutput()
+   if ctx.Err()!=nil{return ctx.Err()}
+   if e!=nil{return e}
+   if strings.TrimSpace(string(out))!="SKELL-HEALTH-FIXTURE-OK:"+token{return errors.New("missing exact startup health proof")}
+   return nil
+  }
+ }
+ ctx:=context.Background()
+ if e:=InitializeApplication(ctx,root,policy,old,allowFixture,probe("healthy"));e!=nil{t.Fatal(e)}
+ if s,e:=TryApplicationUpdate(ctx,root,policy,bad,allowFixture,probe("fail"));e==nil||s.Active!=old{t.Fatal("failed launch replaced active",s,e)}
+ if s,e:=TryApplicationUpdate(ctx,root,policy,slow,allowFixture,probe("hang"));e==nil||!errors.Is(e,context.DeadlineExceeded)||s.Active!=old{t.Fatal("hung launch replaced active",s,e)}
+ if s,e:=TryApplicationUpdate(ctx,root,policy,good,allowFixture,probe("healthy"));e!=nil||s.Active!=good||s.Previous==nil||*s.Previous!=old{t.Fatal("healthy launch not selected",s,e)}
+ t.Log("actual signed staged executable: successful startup, nonzero exit, timeout, healthy replacement verified")
 }

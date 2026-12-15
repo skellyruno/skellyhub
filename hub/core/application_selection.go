@@ -161,6 +161,7 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  if _,m,err=verifyAppRef(root,policy,next);err!=nil{return fail(err)}
  if err=authorize(m);err!=nil{return fail(err)}
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail(err)}
+ if err=ctx.Err();err!=nil{return fail(err)}
  old:=s.Active
  committed:=ApplicationSelection{Active:next,Previous:&old}
  if err=writeSelection(root,committed);err!=nil{return fail(err)}
