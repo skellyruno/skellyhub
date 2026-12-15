@@ -275,6 +275,45 @@ def main():
         assert recovery.locator('h1').first.inner_text()=='Make it yours.'
         assert recovery.locator('.recovery-banner').is_visible()
         assert not recovery_errors,recovery_errors
+
+        # Shared-mode first-run entry must never offer legacy passwords.
+        shared,shared_errors=prepare(browser,1088,723,welcome_seen=False)
+        shared.evaluate("""() => {
+          state.sharedEnabled=true;
+          state.apiURL='https://account.example.com';
+          state.sharedStatus={enabled:true,signed_in:false,pending:false,native_activation:true};
+          const prior=window.fetch;
+          window.fetch=async(path,opts={})=>{
+            const ok=data=>({ok:true,status:200,json:async()=>data});
+            if(path==='/api/shared/status')return ok(state.sharedStatus);
+            if(path==='/api/shared/library')return ok({schema:'skelly-hub-library-v1',founder:true,available_credit_cents:1275,pending_credit_cents:250,reserved_credit_cents:0,referral_code:'fixture-code',products:[{slug:'paid',name:'Synthetic paid edition',tier:'paid',owned:true,devices:[],device_limit:2,release_versions:['1.2.3','1.10.0']},{slug:'free',name:'Synthetic free edition',tier:'free',owned:false,devices:[],device_limit:0,release_versions:[]}]});
+            if(path==='/api/shared/begin')return ok({enabled:true,signed_in:false,pending:true,native_activation:true,code:'ABCDEF12',approval_url:'https://account.example.com/hub/approve#'+'a'.repeat(64)});
+            if(path==='/api/shared/complete')return ok({enabled:true,signed_in:true,pending:false,native_activation:true});
+            if(path==='/api/shared/activate'){window.__activation=JSON.parse(opts.body);return ok({activated:true});}
+            return prior(path,opts);
+          };
+          renderWelcome();
+        }""")
+        shared.locator('[data-welcome=signin]').click()
+        shared.locator('.shared-products').wait_for(state='hidden')
+        assert shared.locator('#welcome-auth-form').count()==0
+        shared.locator('[data-action=shared-begin]').click()
+        shared.locator('.shared-code').wait_for()
+        assert shared.locator('.shared-code').inner_text()=='ABCDEF12'
+        shared.screenshot(path=str(ROOT/'screenshot_shared_pairing_fixture.png'))
+        shared.locator('[data-action=shared-complete]').click()
+        shared.locator('.shared-products').wait_for()
+        assert shared.locator('[data-action=shared-install]').count()==1
+        assert '1.10.0' in shared.locator('[data-action=shared-install]').inner_text()
+        assert shared.locator('[data-action=shared-activate]').count()==1
+        shared.locator('[data-action=shared-activate]').click()
+        shared.wait_for_function("window.__activation?.slug==='paid'")
+        shared.wait_for_function("state.sharedActivationBusy===false")
+        shared.screenshot(path=str(ROOT/'screenshot_shared_library_fixture.png'))
+        shared.set_viewport_size({'width':390,'height':844})
+        assert shared.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        shared.screenshot(path=str(ROOT/'screenshot_shared_library_mobile_fixture.png'))
+        assert not shared_errors,shared_errors
         browser.close()
     print('UI SMOKE PASS: catalog, search, preferences, 85% scale, first-run welcome, offline bypass, persistent option, login flow, recovery notice, mobile')
 

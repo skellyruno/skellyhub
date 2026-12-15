@@ -84,6 +84,7 @@ function welcomeAction(action){
  if(action==='continue'){enterHub(state.welcomeReturnPage);return}
  if(action==='settings'){enterHub('settings');return}
  if(action==='back'){openWelcome('intro');return}
+ if(state.sharedEnabled&&(action==='signin'||action==='register')){enterHub('licenses');return}
  if(action==='signin'&&state.signedIn){enterHub('licenses');return}
  if(action==='signin'||action==='register'){openWelcome(action==='signin'?'login':'register')}
 }
@@ -317,6 +318,10 @@ async function sharedAction(action){
   render();
  }catch(e){toast(e.message,true);await refreshShared();render();}
 }
+function latestSharedRelease(versions){
+ if(!Array.isArray(versions)||!versions.length)return '';
+ return versions.slice().sort((a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]})[0];
+}
 function sharedLicensesPage(){
  const s=state.sharedStatus||{},lib=state.sharedLibrary;
  const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((v||0)/100);
@@ -332,11 +337,11 @@ function sharedLicensesPage(){
  }else{
    html+='<p>Use an existing registered Skelly passkey. No password or browser session is transferred to the Hub.</p><button class="action-button full" data-action="shared-begin">Connect with passkey →</button>';
  }
- html+='<p class="hint">Development integration: production installation, new account enrollment and payment checkout are not enabled here.</p></section>';
+ html+='<p class="hint">Development integration: signed installation requires pinned Windows trust and a qualified release. New-account enrollment and payment checkout are not enabled here.</p></section>';
  if(lib){
   html+='<div class="license-layout"><section class="surface"><div class="eyebrow">ACCOUNT</div><h3>'+(lib.founder?'Founder':'Customer')+'</h3><p>'+ (lib.founder?'Complimentary entitlements are read from the same ownership ledger.':'Ownership is retrieved from the shared Store ledger.')+'</p></section><section class="surface"><div class="eyebrow">BRING A FRIEND</div><h3>'+money(lib.available_credit_cents)+'</h3><p>'+money(lib.pending_credit_cents)+' pending · '+money(lib.reserved_credit_cents)+' reserved</p><p>Referral code: <code class="shared-referral">'+escapeHTML(lib.referral_code||'')+'</code></p></section></div>';
   html+='<div class="section-head"><div><h2>My product library</h2><p>Actual shared ownership, not the local preview catalog.</p></div></div><section class="surface shared-products">';
-  for(const p of lib.products||[]){html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+'</article>';}
+  for(const p of lib.products||[]){const latest=latestSharedRelease(p.release_versions);html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+(s.native_activation&&p.owned&&p.tier==='paid'&&latest?'<button class="action-button" data-action="shared-install" data-slug="'+escapeHTML(p.slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(state.installed[p.slug]?.version===latest?'Reinstall '+latest:state.installed[p.slug]?'Update to '+latest:'Install '+latest)+'</button>':'')+'</article>';}
   if(!lib.products?.length)html+='<p>No products configured in this shared catalog.</p>';
   html+='</section>';
  }
@@ -564,7 +569,8 @@ async function onAction(action,slug){
     case 'shared-cancel':await sharedAction('cancel');return;
     case 'shared-logout':await sharedAction('logout');return;
     case 'shared-refresh':await refreshShared();render();return;
-    case 'shared-activate':if(state.sharedActivationBusy)return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
+    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const p=state.sharedLibrary?.products?.find(p=>p.slug===slug);const version=latestSharedRelease(p?.release_versions);if(!version)return;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'shared-activate':if(state.sharedActivationBusy||busy())return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;
     case 'details':details(slug);return;

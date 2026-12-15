@@ -156,6 +156,7 @@ type sharedProduct struct{
     Owned bool `json:"owned"`
     Devices []string `json:"devices"`
     DeviceLimit int `json:"device_limit"`
+    Versions []string `json:"release_versions,omitempty"`
 }
 type sharedLibrary struct{
     Schema string `json:"schema"`
@@ -176,6 +177,8 @@ func(s *sharedConnection) library(ctx context.Context)(sharedLibrary,error){
     seen:=map[string]bool{};ids:=map[string]bool{}
     for _,p:=range lib.Products{
         if !isSlug(p.Slug)||!hexValue(p.ProductID,16)||seen[p.Slug]||ids[p.ProductID]||len(p.Name)==0||len(p.Name)>400||p.Price<0||p.Price>100000000||!((p.Tier=="paid"&&p.Price>0&&p.DeviceLimit==2)||(p.Tier=="free"&&p.Price==0&&p.DeviceLimit==0))||len(p.Devices)>p.DeviceLimit{return sharedLibrary{},errors.New("Invalid shared product")}
+        if len(p.Versions)>32{return sharedLibrary{},errors.New("Too many release versions")}
+        for _,v:=range p.Versions{if _,ok:=stableReleaseVersion(v);!ok{return sharedLibrary{},errors.New("Invalid advertised stable release")}}
         seen[p.Slug]=true;ids[p.ProductID]=true
         for _,d:=range p.Devices{if !hexValue(d,16){return sharedLibrary{},errors.New("Invalid shared device")}}
     }
@@ -194,6 +197,22 @@ func(a *Hub) handleShared(w http.ResponseWriter,r *http.Request){
     if r.Method!="POST"{jsonError(w,405,"Method not allowed");return}
     // Serialize account changes and explicit activation against each other.
     if !a.authMu.TryLock(){jsonError(w,409,"Another account or plugin operation is in progress");return};defer a.authMu.Unlock()
+    if path=="install"{
+        var payload struct{Slug string `json:"slug"`;Version string `json:"version"`}
+        if err:=readBody(r,&payload);err!=nil||!isSlug(payload.Slug){jsonError(w,400,"Invalid signed installation request");return}
+        if _,ok:=stableReleaseVersion(payload.Version);!ok{jsonError(w,400,"Invalid stable release version");return}
+        if _,err:=configuredNativePolicy();err!=nil{jsonError(w,409,"Native delivery trust not configured");return}
+        a.mu.Lock()
+        a.pruneJobsLocked()
+        if a.hasActiveInstallLocked(){a.mu.Unlock();jsonError(w,409,"Another plugin operation is running");return}
+        id:=randomHex(10)
+        a.jobs[id]=&Job{ID:id,Slug:payload.Slug,State:"queued",Message:"Preparing signed release",CreatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
+        a.mu.Unlock()
+        go a.runSharedInstall(id,payload.Slug,payload.Version)
+        jsonResponse(w,202,map[string]string{"job_id":id});return
+    }
+    a.mu.Lock();busy:=a.hasActiveInstallLocked();a.mu.Unlock()
+    if busy{jsonError(w,409,"Finish the plugin operation before changing the account");return}
     if path=="activate"{
         var payload struct{Slug string `json:"slug"`}
         if err:=readBody(r,&payload);err!=nil{jsonError(w,400,"Invalid activation request");return}

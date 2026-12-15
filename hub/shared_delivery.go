@@ -72,29 +72,33 @@ func(s *sharedConnection) activateBound(ctx context.Context,product string,signe
 // Stage only: callers must close/remove the file. Keys and product ID must
 // come from independently trusted release metadata, not the remote catalog.
 func(s *sharedConnection) downloadVerified(ctx context.Context,product,version,privateDir string,keys map[uint32]ed25519.PublicKey)(*os.File,error){
+ f,_,err:=s.downloadVerifiedPackage(ctx,product,version,privateDir,keys)
+ return f,err
+}
+func(s *sharedConnection) downloadVerifiedPackage(ctx context.Context,product,version,privateDir string,keys map[uint32]ed25519.PublicKey)(*os.File,core.ReleaseManifest,error){
  s.mu.Lock();defer s.mu.Unlock()
- if !hexValue(product,16)||len(version)==0||len(version)>64||len(keys)==0||privateDir==""{return nil,errors.New("Pinned release trust and private staging required")}
+ if !hexValue(product,16)||len(version)==0||len(version)>64||len(keys)==0||privateDir==""{return nil,core.ReleaseManifest{},errors.New("Pinned release trust and private staging required")}
  var issue struct{Manifest string `json:"manifest"`;Ticket string `json:"ticket"`}
- if err:=s.remote(ctx,"POST","download/issue",map[string]string{"product_id":product,"version":version},true,&issue);err!=nil{return nil,err}
- if !hexValue(issue.Ticket,32)||len(issue.Manifest)>512{return nil,errors.New("Invalid download response")}
- raw,err:=base64.StdEncoding.Strict().DecodeString(issue.Manifest);if err!=nil{return nil,err}
- manifest,err:=core.VerifyReleaseManifest(raw,keys);if err!=nil{return nil,err}
- if hex.EncodeToString(manifest.Product[:])!=product||manifest.Version!=version{return nil,errors.New("Unexpected signed release identity")}
- if s.token==""||!time.Now().Before(s.sessionUntil){return nil,&sharedError{401,"authentication_required"}}
+ if err:=s.remote(ctx,"POST","download/issue",map[string]string{"product_id":product,"version":version},true,&issue);err!=nil{return nil,core.ReleaseManifest{},err}
+ if !hexValue(issue.Ticket,32)||len(issue.Manifest)>512{return nil,core.ReleaseManifest{},errors.New("Invalid download response")}
+ raw,err:=base64.StdEncoding.Strict().DecodeString(issue.Manifest);if err!=nil{return nil,core.ReleaseManifest{},err}
+ manifest,err:=core.VerifyReleaseManifest(raw,keys);if err!=nil{return nil,core.ReleaseManifest{},err}
+ if hex.EncodeToString(manifest.Product[:])!=product||manifest.Version!=version{return nil,core.ReleaseManifest{},errors.New("Unexpected signed release identity")}
+ if s.token==""||!time.Now().Before(s.sessionUntil){return nil,core.ReleaseManifest{},&sharedError{401,"authentication_required"}}
  body,_:=json.Marshal(map[string]string{"ticket":issue.Ticket,"manifest":issue.Manifest})
- req,err:=http.NewRequestWithContext(ctx,"POST",s.origin+"/hub/v1/download/redeem",bytes.NewReader(body));if err!=nil{return nil,err}
+ req,err:=http.NewRequestWithContext(ctx,"POST",s.origin+"/hub/v1/download/redeem",bytes.NewReader(body));if err!=nil{return nil,core.ReleaseManifest{},err}
  req.Header.Set("Authorization","Bearer "+s.token);req.Header.Set("Content-Type","application/json");req.Header.Set("Accept","application/octet-stream")
  client:=*s.client;client.Timeout=15*time.Minute
- res,err:=client.Do(req);if err!=nil{return nil,errors.New("Signed delivery unavailable")}
+ res,err:=client.Do(req);if err!=nil{return nil,core.ReleaseManifest{},errors.New("Signed delivery unavailable")}
  defer res.Body.Close()
  if res.StatusCode==401{s.token="";s.sessionUntil=time.Time{}}
- if res.StatusCode!=200||res.Header.Get("Content-Type")!="application/octet-stream"{return nil,errors.New("Signed delivery denied")}
- if res.ContentLength>=0&&res.ContentLength!=manifest.Size{return nil,errors.New("Package size mismatch")}
- f,err:=os.CreateTemp(privateDir,"skelly-verified-*.zip");if err!=nil{return nil,err}
+ if res.StatusCode!=200||res.Header.Get("Content-Type")!="application/octet-stream"{return nil,core.ReleaseManifest{},errors.New("Signed delivery denied")}
+ if res.ContentLength>=0&&res.ContentLength!=manifest.Size{return nil,core.ReleaseManifest{},errors.New("Package size mismatch")}
+ f,err:=os.CreateTemp(privateDir,"skelly-verified-*.zip");if err!=nil{return nil,core.ReleaseManifest{},err}
  ok:=false;defer func(){if !ok{f.Close();os.Remove(f.Name())}}()
- n,err:=io.Copy(f,io.LimitReader(res.Body,manifest.Size+1));if err!=nil||n!=manifest.Size{return nil,errors.New("Package transfer incomplete or oversized")}
- if _,err=f.Seek(0,io.SeekStart);err!=nil{return nil,err}
- if err=manifest.VerifyReader(f);err!=nil{return nil,err}
- if _,err=f.Seek(0,io.SeekStart);err!=nil{return nil,err}
- ok=true;return f,nil
+ n,err:=io.Copy(f,io.LimitReader(res.Body,manifest.Size+1));if err!=nil||n!=manifest.Size{return nil,core.ReleaseManifest{},errors.New("Package transfer incomplete or oversized")}
+ if _,err=f.Seek(0,io.SeekStart);err!=nil{return nil,core.ReleaseManifest{},err}
+ if err=manifest.VerifyReader(f);err!=nil{return nil,core.ReleaseManifest{},err}
+ if _,err=f.Seek(0,io.SeekStart);err!=nil{return nil,core.ReleaseManifest{},err}
+ ok=true;return f,manifest,nil
 }

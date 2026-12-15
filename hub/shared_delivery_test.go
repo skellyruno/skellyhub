@@ -3,6 +3,8 @@ package main
 import (
  "bytes"
  "context"
+ "path/filepath"
+ "skellyhub/core"
  "crypto/ecdsa"
  "crypto/ed25519"
  "crypto/elliptic"
@@ -70,6 +72,21 @@ func TestSharedAuthorityInterop(t *testing.T){
  defer os.Remove(pkg.Name());defer pkg.Close()
  data,err:=io.ReadAll(pkg);if err!=nil||string(data)!="HTTP release fixture"{t.Fatal("wrong staged package",err)}
  lib,err=s.library(ctx);if err!=nil||len(lib.Products[0].Devices)!=1{t.Fatal("device slot not reflected",err)}
+ if os.Getenv("SKELL_INTEROP_INSTALL")=="1"{
+  if len(lib.Products[0].Versions)!=1||lib.Products[0].Versions[0]!="1.2.3"{t.Fatal("signed release listing missing")}
+  work:=t.TempDir()
+  t.Setenv("SKELLY_HUB_TEST_VST_DIR",filepath.Join(work,"VST3"))
+  h:=&Hub{root:work,cfg:Settings{Installed:map[string]Receipt{},InstallLocation:"user"}}
+  archive,manifest,err:=s.downloadVerifiedPackage(ctx,f.Product,"1.2.3",work,map[uint32]ed25519.PublicKey{8:release})
+  if err!=nil{t.Fatal("signed archive download",err)};defer os.Remove(archive.Name());defer archive.Close()
+  if _,err=core.InspectVerifiedOpened(archive,hex.EncodeToString(manifest.Digest[:]));err!=nil{t.Fatal(err)}
+  if err=h.installSharedStaged("paid",archive,manifest);err!=nil{t.Fatal("signed archive install",err)}
+  receipt:=h.cfg.Installed["paid"]
+  raw,err:=os.ReadFile(filepath.Join(receipt.Path,"Contents","x86_64-win","Shared.vst3"))
+  if err!=nil||string(raw)!="synthetic package fixture"||receipt.Version!="1.2.3"{t.Fatal("installed fixture or receipt mismatch",err)}
+  if _,err=os.Stat(filepath.Join(work,"settings.json"));err!=nil{t.Fatal("receipt not saved",err)}
+  fmt.Println("SKELL_SIGNED_INSTALL_OK")
+ }
  if s.logout(ctx)["signed_in"]!=false{t.Fatal("logout failed")}
  if _,err=s.library(ctx);err==nil{t.Fatal("session not cleared")}
  fmt.Println("SKELL_NATIVE_INTEROP_OK")
