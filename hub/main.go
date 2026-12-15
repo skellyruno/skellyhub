@@ -32,7 +32,7 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.0"
+const HubVersion = "0.12.1-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.
@@ -43,6 +43,7 @@ type Release struct {
 	SHA         string `json:"sha256"`
 	Size        int64  `json:"size_bytes"`
 	PublishedAt int64  `json:"published_at"`
+	Manifest    string `json:"signed_manifest,omitempty"`
 }
 type Product struct {
 	Slug         string   `json:"slug"`
@@ -105,6 +106,7 @@ type Hub struct {
 	quit            chan struct{}
 	closeOnce       sync.Once
 	installMu       sync.Mutex
+	authMu          sync.Mutex
 	startupWarning  string
 	startedAt       time.Time
 	uninstalling    bool
@@ -132,7 +134,7 @@ func newHub() (*Hub, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	a := &Hub{root: root, jobs: map[string]*Job{}, client: &http.Client{Timeout: 15 * time.Minute}, metadataClient: &http.Client{Timeout: 12 * time.Second}, sessionKey: randomHex(32), lastPing: time.Now(), quit: make(chan struct{}), startedAt: time.Now()}
+	a := &Hub{root: root, jobs: map[string]*Job{}, client: &http.Client{Timeout: 15 * time.Minute, CheckRedirect: core.RejectRedirect}, metadataClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: core.RejectRedirect}, sessionKey: randomHex(32), lastPing: time.Now(), quit: make(chan struct{}), startedAt: time.Now()}
 	b, err := os.ReadFile(filepath.Join(root, "settings.json"))
 	if err == nil {
 		if err := json.Unmarshal(b, &a.cfg); err != nil {
@@ -208,6 +210,9 @@ func (a *Hub) token() string {
 	a.mu.Lock()
 	encoded := a.cfg.ProtectedToken
 	a.mu.Unlock()
+	return decodeProtectedToken(encoded)
+}
+func decodeProtectedToken(encoded string) string {
 	if encoded == "" {
 		return ""
 	}
@@ -223,7 +228,9 @@ func (a *Hub) token() string {
 }
 func (a *Hub) apiURL() string { a.mu.Lock(); defer a.mu.Unlock(); return a.cfg.APIURL }
 func (a *Hub) remote(ctx context.Context, method, path string, body interface{}, requireAuth bool, output interface{}) error {
-	root := a.apiURL()
+	a.mu.Lock()
+	root, encoded := a.cfg.APIURL, a.cfg.ProtectedToken
+	a.mu.Unlock()
 	if root == "" {
 		return errors.New("Configure your Skelly Hub server URL in Settings first")
 	}
@@ -244,7 +251,7 @@ func (a *Hub) remote(ctx context.Context, method, path string, body interface{},
 	}
 	req.Header.Set("Accept", "application/json")
 	if requireAuth {
-		token := a.token()
+		token := decodeProtectedToken(encoded)
 		if token == "" {
 			return errors.New("Sign in to your Skelly account first")
 		}
@@ -255,11 +262,14 @@ func (a *Hub) remote(ctx context.Context, method, path string, body interface{},
 		return fmt.Errorf("Could not reach license server: %w", err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024+1))
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode >= 400 {
+	if len(b) > 5*1024*1024 {
+		return errors.New("Server response exceeded size limit")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr struct {
 			Detail interface{} `json:"detail"`
 		}
@@ -667,6 +677,11 @@ func (a *Hub) handleOpenVST3Folder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
 	var body struct {
 		APIURL string `json:"api_url"`
 	}
@@ -681,6 +696,11 @@ func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	previous := a.cfg
+	if validated != a.cfg.APIURL && a.hasActiveInstallLocked() {
+		a.mu.Unlock()
+		jsonError(w, http.StatusConflict, "Finish the plugin operation before changing servers.")
+		return
+	}
 	if validated != a.cfg.APIURL {
 		a.cfg.Email = ""
 		a.cfg.ProtectedToken = ""
@@ -700,6 +720,12 @@ func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]string{"api_url": validated})
 }
 func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation string) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	originalURL := a.apiURL()
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -734,9 +760,18 @@ func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation strin
 			return
 		}
 		a.mu.Lock()
+		if a.cfg.APIURL != originalURL || a.hasActiveInstallLocked() {
+			a.mu.Unlock()
+			jsonError(w, http.StatusConflict, "Server or installation state changed; sign in again.")
+			return
+		}
+		previous := a.cfg
 		a.cfg.ProtectedToken = base64.StdEncoding.EncodeToString(enc)
 		a.cfg.Email = result.Email
 		err = a.saveLocked()
+		if err != nil {
+			a.cfg = previous
+		}
 		a.mu.Unlock()
 		if err != nil {
 			jsonError(w, 500, err.Error())
@@ -748,11 +783,27 @@ func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation strin
 	}
 }
 func (a *Hub) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation before signing out.")
+		return
+	}
 	_ = a.remote(r.Context(), "POST", "/v1/auth/logout", nil, true, nil)
 	a.mu.Lock()
+	previous := a.cfg
 	a.cfg.ProtectedToken = ""
 	a.cfg.Email = ""
 	err := a.saveLocked()
+	if err != nil {
+		a.cfg = previous
+	}
 	a.mu.Unlock()
 	if err != nil {
 		jsonError(w, 500, err.Error())
@@ -844,6 +895,18 @@ func (a *Hub) writeLicense(slug, license string) error {
 	return os.Rename(tmp, dst)
 }
 func (a *Hub) handleActivate(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation first.")
+		return
+	}
 	var body struct {
 		Slug string `json:"slug"`
 	}
@@ -867,6 +930,18 @@ func (a *Hub) handleActivate(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]string{"message": "License activated for this device", "license_file": "%APPDATA%\\Skelly\\Licenses\\" + body.Slug + ".license"})
 }
 func (a *Hub) handleDeactivate(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation first.")
+		return
+	}
 	var body struct {
 		Slug string `json:"slug"`
 	}
@@ -972,6 +1047,8 @@ func (a *Hub) runInstall(id, slug string) {
 func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 	a.installMu.Lock()
 	defer a.installMu.Unlock()
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
 	var catalog Catalog
 	if err := a.remote(ctx, "GET", "/v1/catalog", nil, false, &catalog); err != nil {
 		return err
@@ -998,6 +1075,9 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 	}
 	if p.Release.Size <= 0 || p.Release.Size > core.MaxPackageSize || len(p.Release.SHA) != 64 {
 		return errors.New("Invalid release metadata")
+	}
+	if err := verifyTrustedRelease(slug, *p.Release); err != nil {
+		return err
 	}
 	var license string
 	if p.Tier == "paid" {
@@ -1093,7 +1173,7 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 		pathRoot = previousRoot
 	}
 	// Inspect the archive tree here for collision checks. InstallVST3 checks the
-	// published SHA exactly once before extraction (avoids a second full read).
+	// verified archive before extraction and again before committing the bundle.
 	zipReader, root, err := core.InspectZip(tmp.Name())
 	if err != nil {
 		return err
@@ -1130,7 +1210,7 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 
 	// Keep the former VST3 bundle until the settings receipt is durably saved.
 	// If saving fails, the installer restores the previous plugin automatically.
-	_, err = core.InstallVST3WithCommit(tmp.Name(), p.Release.SHA, pathRoot, func(target string) error {
+	_, err = core.InstallVST3ForBundle(tmp.Name(), p.Release.SHA, pathRoot, filepath.Base(upcoming), func(target string) error {
 		receipt := Receipt{Slug: slug, Version: p.Release.Version, Path: target, InstalledAt: time.Now().UTC().Format(time.RFC3339), SHA: p.Release.SHA}
 		a.mu.Lock()
 		oldReceipt, hadReceipt := a.cfg.Installed[slug]

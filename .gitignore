@@ -11,3 +11,19 @@ dist/
 server/data/
 *.license
 private_ed25519_seed
+
+# Never commit local sessions, signing material, generated builds, or DB snapshots.
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.pem
+*.key
+*.pfx
+*.p12
+*.exe
+*.bundle
+.env.*
+!.env.example

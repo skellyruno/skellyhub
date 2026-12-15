@@ -3,10 +3,16 @@ name: Skelly Hub — Windows EXE and Setup
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: skellyhub-windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-and-build:
@@ -14,7 +20,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout project
-        uses: actions/checkout@v4
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -38,7 +46,9 @@ jobs:
           go-version-file: hub/go.mod
       - name: Test package installer
         working-directory: hub
-        run: go test ./...
+        run: |
+          go test -race ./...
+          go vet ./...
       - name: Exercise Windows account, trial, download and install flow
         run: python tests/integration_smoke.py
       - name: Create output directory
@@ -50,7 +60,7 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
-          SKELLY_PUBLIC_API_URL: ${{ vars.SKELLY_PUBLIC_API_URL }}
+          SKELLY_PUBLIC_API_URL: ${{ github.event_name == 'workflow_dispatch' && vars.SKELLY_PUBLIC_API_URL || '' }}
         shell: pwsh
         run: |
           $flags = '-s -w -H=windowsgui'

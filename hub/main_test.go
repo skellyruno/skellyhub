@@ -296,3 +296,24 @@ func TestDiagnosticsShowOnlySanitizedRuntimeHealth(t *testing.T) {
 		t.Fatalf("health missing required data: %+v", output)
 	}
 }
+
+func TestAccountMutationsRejectedWhileInstallOwnsIdentity(t *testing.T) {
+	t.Setenv("SKELLY_HUB_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("APPDATA", filepath.Join(t.TempDir(), "appdata"))
+	h, err := newHub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.authMu.Lock()
+	defer h.authMu.Unlock()
+	for _, path := range []string{"/api/settings", "/api/auth/login", "/api/auth/logout", "/api/activate", "/api/deactivate"} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:7542"+path, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Skelly-Hub-Token", h.sessionKey)
+		w := httptest.NewRecorder()
+		h.requestGuard("127.0.0.1:7542")(w, req)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("%s returned %d", path, w.Code)
+		}
+	}
+}

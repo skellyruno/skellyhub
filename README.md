@@ -241,3 +241,6 @@ After the API is actually deployed, set the GitHub repository Actions variable `
 ## v0.12: Native Quick4 plugin previews
 
 This version adds a **local-only verified Quick4 artwork bridge** that shows the actual plugin editor where captures exist. See `docs/QUICK4_HUB_ARTWORK.md`. It checks provenance before serving PNGs, lazy-loads images in product cards, exposes source SHAs in details, and adds a **Rescan Quick4 screenshots** control in Settings. The app does not run build tools in the background. Missing/unverified captures retain original icons. Supported initial mappings: Master, Mini, Flang, Silence, DeEsser, Preset and Fan. Added Preset, Flang and Spacer to the preview catalog without claiming any release. All other v0.11 install rules and safety protections remain in place.
+
+## Shared licensing migration — v0.12.1 development candidate
+The recovered legacy API is retained for compatibility and synthetic tests only, not as a second production authority. See [migration and verification handoff](docs/SHARED_LICENSE_MIGRATION.md). The installer supports independently pinned SKREL1 publisher manifests; native passkey pairing and new activation transport remain outstanding. Do not deploy this candidate as a production customer service.

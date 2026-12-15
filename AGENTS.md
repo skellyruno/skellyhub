@@ -1,0 +1,3 @@
+# SkellyHub — repository development rules
+
+Follow the shared SkellWorld/AGENTS.md development standards. Customer Hub is distinct from Project Hub. Preserve the approved v0.12 UI, user preferences, receipts, VST3 install locations and existing legitimate offline licenses. Never deploy the old license server as a competing production authority. Use shared SkellCore licensing and commerce interfaces, distinct release-signing trust, and explicit reversible install/update operations. No real customer records, credentials, signing keys, private recordings or unreleased release packages in Git. Keep development changes on reviewed branches and verify actual Windows, Go race, API and browser tests. No deployment or public release without owner approval.

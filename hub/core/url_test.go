@@ -16,3 +16,9 @@ func TestURL(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectProviderRedirect(t *testing.T) {
+	if RejectRedirect(nil, nil) == nil {
+		t.Fatal("redirect accepted")
+	}
+}
