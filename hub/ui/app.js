@@ -631,7 +631,7 @@ async function viewRecoveryReport(){
   const status=Object.prototype.hasOwnProperty.call(statuses,d.status)?statuses[d.status]:'Recovery status unavailable.';
   const s=d.selection, managed=d.schema==='skell-recovery-report-v1'&&s?.active;
   const row=(label,value)=>'<div><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(String(value))+'</strong></div>';
-  const details=managed?'<div class="system-details">'+row('SELECTED VERSION',s.active.version)+row('PACKAGE INTEGRITY',d.active_integrity_verified===true?'Verified':'Review required')+(s.failed?row('FAILED VERSION',s.failed.version)+row('LAST FAILURE',recoveryOutcome(s.failure?.reason)):'')+(s.pending?row('PENDING VERSION',s.pending.version):'')+'</div>':'';
+  const details=managed?'<div class="system-details">'+row('SELECTED VERSION',s.active.version)+row('PACKAGE INTEGRITY',d.active_integrity_verified===true?'Verified':'Review required')+(s.failed?row('FAILED VERSION',s.failed.version)+row('LAST FAILURE',recoveryOutcome(s.failure?.reason)):'')+(s.pending?row('PENDING VERSION',s.pending.version):'')+(s.reconstructed===true?row('SELECTED COPY','Verified reconstruction'):'')+(s.repair?row('REPAIR STATE',s.repair.phase==='verified'?'Verified':s.repair.phase==='pending'?'Interrupted or pending':'Failed — review required'):'')+'</div>':'';
   const actions={
    manual_review:'Review recovery evidence before changing anything.',
    prepare_reconstruction:'Prepare an exact reconstruction from the verified local archive.',

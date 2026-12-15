@@ -18,8 +18,13 @@ func PrepareSelectedApplicationRepair(root string,policy ApplicationPolicy)(Stag
  var empty StagedApplication
  unlock,err:=withAppLock(root);if err!=nil{return empty,err};defer unlock()
  s,err:=readSelection(root);if err!=nil{return empty,err}
- if s.Pending!=nil{return empty,errors.New("pending activation requires recovery review before repair")}
- pkg,raw,err:=openRecoveryArchive(root,policy,s.Active);if err!=nil{return empty,err};defer pkg.Close()
+ if s.Pending!=nil||s.Repair!=nil||s.Reconstructed{return empty,errors.New("existing recovery state requires review before repair")}
+ return prepareRepairLocked(root,policy,s.Active)
+}
+
+func prepareRepairLocked(root string,policy ApplicationPolicy,ref ApplicationRef)(StagedApplication,error){
+ var empty StagedApplication
+ pkg,raw,err:=openRecoveryArchive(root,policy,ref);if err!=nil{return empty,err};defer pkg.Close()
  // StageApplication independently hashes and validates the copied archive,
  // extracts only from that copy and checks every extracted file.
  // A separate lock protects the reconstruction store; lock order is
@@ -28,7 +33,7 @@ func PrepareSelectedApplicationRepair(root string,policy ApplicationPolicy)(Stag
  if err=os.MkdirAll(repairRoot,0700);err!=nil{return empty,err}
  if err=plainDirectory(repairRoot);err!=nil{return empty,err}
  result,err:=StageApplication(repairRoot,pkg,raw,policy);if err!=nil{return empty,err}
- if result.Version!=s.Active.Version||result.SHA!=s.Active.SHA{return empty,errors.New("reconstruction identity mismatch")}
+ if result.Version!=ref.Version||result.SHA!=ref.SHA{return empty,errors.New("reconstruction identity mismatch")}
  return result,nil
 }
 

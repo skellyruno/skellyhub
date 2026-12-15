@@ -49,7 +49,7 @@ func InspectApplicationRecovery(root string,policy ApplicationPolicy)(RecoveryRe
  unlock,err:=withAppLock(root);if err!=nil{return report,err};defer unlock()
  s,err:=readSelection(root);if err!=nil{return report,err}
  report.Selection=s
- if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{
+ if _,_,err=verifySelectedApplication(root,policy,s);err!=nil{
   report.Status="active_integrity_review_required";report.Advice=adviseRecovery(root,policy,s,false);return report,nil
  }
  report.ActiveIntegrityVerified=true

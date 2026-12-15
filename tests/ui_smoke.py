@@ -168,7 +168,7 @@ def main():
         assert desktop.locator('.quick4-art').count()==0, 'A rescan with no real captures must not generate fake screenshots'
         desktop.locator('[data-action=recovery-report]').click()
         assert desktop.locator('.dialog h2').inner_text() == 'Skell Recovery'
-        assert 'Previous selection retained' in desktop.locator('.dialog .modal-desc').inner_text()
+        assert 'Previous selection retained' in desktop.locator('.dialog [role=status]').inner_text()
         assert 'Startup timed out' in desktop.locator('.dialog .system-details').first.inner_text()
         assert 'Recent update outcomes' in desktop.locator('.dialog').inner_text()
         assert 'do not retry the failed candidate' in desktop.locator('.dialog').inner_text()

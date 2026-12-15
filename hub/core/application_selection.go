@@ -29,6 +29,9 @@ type ApplicationSelection struct {
  Failure *RecoveryFailure `json:"failure,omitempty"`
  History []RecoveryEvent `json:"history,omitempty"`
  Blocked []ApplicationRef `json:"blocked,omitempty"`
+ Reconstructed bool `json:"reconstructed,omitempty"`
+ PreviousReconstructed bool `json:"previous_reconstructed,omitempty"`
+ Repair *HealingAttempt `json:"repair,omitempty"`
 }
 type ApplicationHealth func(context.Context,StagedApplication) error
 type ApplicationAuthorization func(ReleaseManifest) error
@@ -82,6 +85,7 @@ func readSelection(root string)(ApplicationSelection,error){
   if r!=nil&&(!validAppRef(*r)||*r==s.Active){return s,errors.New("invalid application history")}
  }
  if s.Failure!=nil&&(s.Failed==nil||!validRecoveryFailure(*s.Failure)){return s,errors.New("invalid recovery diagnostics")}
+ if !validHealingState(s){return s,errors.New("invalid self-healing state")}
  if !validBlockedCandidates(s){return s,errors.New("invalid blocked candidate ledger")}
  if !validRecoveryHistory(s.History){return s,errors.New("invalid recovery history")}
  if s.Pending!=nil&&!newerApp(s.Pending.Version,s.Active.Version){return s,errors.New("invalid pending application")}
@@ -132,7 +136,8 @@ func InitializeApplication(ctx context.Context,root string,policy ApplicationPol
 // A corrupt or missing active version fails closed; never guess a fallback.
 func recoverSelectionLocked(root string,policy ApplicationPolicy)(ApplicationSelection,error){
  s,err:=readSelection(root);if err!=nil{return s,err}
- if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return s,err}
+ if s.Repair!=nil&&s.Repair.Phase=="pending"{return s,errors.New("interrupted self-healing requires recovery review")}
+ if _,_,err=verifySelectedApplication(root,policy,s);err!=nil{return s,err}
  if s.Pending!=nil{
   blocked,err:=collectBlocked(s);if err!=nil{return s,err}
   blocked,err=blockCandidate(blocked,*s.Pending);if err!=nil{return s,err}
@@ -181,10 +186,10 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  if err=probeApplication(ctx,stage,health);err!=nil{return fail(probeFailureReason(err),err)}
  if _,m,err=verifyAppRef(root,policy,next);err!=nil{return fail("candidate_integrity",err)}
  if err=authorize(m);err!=nil{return fail("authorization_recheck",err)}
- if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail("baseline_integrity",err)}
+ if _,_,err=verifySelectedApplication(root,policy,s);err!=nil{return fail("baseline_integrity",err)}
  if err=ctx.Err();err!=nil{return fail("activation_cancelled",err)}
  old:=s.Active
- committed:=ApplicationSelection{Active:next,Previous:&old,Blocked:eligibleBlocked(blocked,next),History:appendRecoveryEvent(s.History,RecoveryEvent{Active:old,Candidate:next,Outcome:"activation_succeeded",At:time.Now().Unix()})}
+ committed:=ApplicationSelection{Active:next,Previous:&old,PreviousReconstructed:s.Reconstructed,Blocked:eligibleBlocked(blocked,next),History:appendRecoveryEvent(s.History,RecoveryEvent{Active:old,Candidate:next,Outcome:"activation_succeeded",At:time.Now().Unix()})}
  if err=writeSelection(root,committed);err!=nil{return fail("selection_commit_failed",err)}
  return committed,nil
 }
