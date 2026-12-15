@@ -433,6 +433,7 @@ function settingsPage(){return `<div class="view-content"><header class="page-he
  <div class="quick4-settings-status"><span class="quick4-led" aria-hidden="true"></span><strong>${Object.keys(state.artworks).length} verified local screenshot${Object.keys(state.artworks).length===1?'':'s'}</strong></div>
  <p class="hint">Captures are read from your local Skelly/Quick4/captures folder. Each must have a clean-source build report, matching four-scene manifest and exact Git commit. Run Quick4 separately when you update a plugin, then rescan here; nothing compiles in the background.</p>
  <button class="outline-button" data-action="quick4-rescan">↻ Rescan Quick4 screenshots</button></section>
+ <section class="surface settings-card"><div class="surface-icon">↶</div><h3>Skell Recovery</h3><p>Inspect the selected Hub version, recent update outcomes and package integrity. This read-only check does not change your installation or customer data.</p><button class="outline-button" data-action="recovery-report">View recovery report</button><p class="hint">Local report only. Nothing is sent automatically.</p></section>
  <section class="surface settings-card"><div class="surface-icon">⛭</div><h3>Maintenance & privacy</h3><p>Favorites are stored on this computer. Account session data uses operating-system protection on Windows. Skelly Hub doesn't run executable code extracted from plugin ZIPs.</p><div class="detail-actions"><button class="outline-button" data-action="refresh">↻ Refresh catalog</button><button class="outline-button" data-action="health">Run health check</button><button class="outline-button" data-action="diagnostics">Copy diagnostics</button><button class="outline-button" data-action="quit">Close hub</button></div></section></div>`}
 function render(){
   // Refreshing a catalog should not throw away an in-progress search or its
@@ -598,6 +599,48 @@ async function healthCheck(){
    <div class="modal-actions"><button class="outline-button" data-action="diagnostics">Copy detailed report</button><button class="action-button" data-action="close">Done</button></div>`,true);
  }catch(err){toast('Health check unavailable: '+err.message,true)}
 }
+const recoveryOutcomes={
+ activation_succeeded:'Health check passed; version selected',
+ activation_interrupted:'Activation interrupted',
+ startup_timeout:'Startup timed out',
+ activation_cancelled:'Activation cancelled',
+ startup_version_mismatch:'Executable version did not match the package',
+ startup_self_test_failed:'Startup self-test failed',
+ startup_containment_failed:'Safe startup containment unavailable',
+ startup_failed:'Startup failed',
+ candidate_integrity:'Candidate package integrity check failed',
+ authorization_recheck:'Release authorization could not be reconfirmed',
+ baseline_integrity:'Previous package integrity check failed',
+ selection_commit_failed:'Selection could not be saved'
+};
+function recoveryOutcome(code){return Object.prototype.hasOwnProperty.call(recoveryOutcomes,code)?recoveryOutcomes[code]:'Reason not recorded'}
+let recoveryReportBusy=false;
+async function viewRecoveryReport(){
+ if(recoveryReportBusy)return;
+ recoveryReportBusy=true;
+ try{
+  const d=await api('/api/recovery/report','POST',{});
+  const statuses={
+   not_configured:'Recovery trust is not provisioned in this build.',
+   not_initialized:'No managed Hub version has been selected yet.',
+   active_integrity_review_required:'Selected package requires integrity review.',
+   interrupted_activation_pending:'An interrupted activation needs recovery.',
+   previous_selection_retained:'Previous selection retained.',
+   selected_version_verified:'Selected package integrity verified.'
+  };
+  const status=Object.prototype.hasOwnProperty.call(statuses,d.status)?statuses[d.status]:'Recovery status unavailable.';
+  const s=d.selection, managed=d.schema==='skell-recovery-report-v1'&&s?.active;
+  const row=(label,value)=>'<div><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(String(value))+'</strong></div>';
+  const details=managed?'<div class="system-details">'+row('SELECTED VERSION',s.active.version)+row('PACKAGE INTEGRITY',d.active_integrity_verified===true?'Verified':'Review required')+(s.failed?row('FAILED VERSION',s.failed.version)+row('LAST FAILURE',recoveryOutcome(s.failure?.reason)):'')+(s.pending?row('PENDING VERSION',s.pending.version):'')+'</div>':'';
+  const history=managed&&Array.isArray(s.history)?s.history.slice(-8).reverse():[];
+  const events=history.length?'<h3>Recent update outcomes</h3><div class="system-details">'+history.map(e=>row(e.active.version+' → '+e.candidate.version,recoveryOutcome(e.outcome))).join('')+'</div>':'';
+  // Explicit copy via a readonly field, no clipboard/network side effect.
+  const exportField=managed?'<details><summary>Review diagnostic export</summary><p class="hint">Local version identifiers, digests and failure categories. Copy only if you choose to share.</p><textarea aria-label="Recovery diagnostic export" class="input diagnostic-text" readonly>'+escapeHTML(JSON.stringify(d,null,2))+'</textarea></details>':'';
+  dialog('<div class="dialog-header"><h2>Skell Recovery</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc" role="status">'+escapeHTML(status)+'</p>'+details+events+exportField+'<p class="hint">Integrity inspection is not a normal application launch test. No repair or relaunch has been performed.</p>',true);
+ }catch(err){toast('Recovery report unavailable: '+err.message,true)}
+ finally{recoveryReportBusy=false}
+}
+
 async function diagnostics(){
  try{
   const data=await api('/api/diagnostics');const text=JSON.stringify(data,null,2);
@@ -637,6 +680,7 @@ async function onAction(action,slug){
     case 'uninstall':confirmUninstall(slug);return;
     case 'confirm-uninstall':try{await api('/api/uninstall','POST',{slug});closeDialog();toast('Plugin uninstalled');await refresh(true)}catch(err){toast(err.message,true)}return;
     case 'logout':try{await api('/api/auth/logout','POST',{});toast('Signed out');await refresh(true)}catch(err){toast(err.message,true)}return;
+    case 'recovery-report':await viewRecoveryReport();return;
     case 'diagnostics':await diagnostics();return;
     case 'health':await healthCheck();return;
     case 'job-status':progressDialog();return;

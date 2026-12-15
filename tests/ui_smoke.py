@@ -29,6 +29,10 @@ MOCK = r'''({products,welcomeSeen=true,showWelcome=false,configured=false,recove
   if(path==='/api/auth/login'){state.signed_in=true;state.email=JSON.parse(options.body).email;return ok({email:state.email});}
   if(path==='/api/auth/register')return ok({email:JSON.parse(options.body).email});
   if(path==='/api/quick4')return ok({artwork:{},count:0});
+  if(path==='/api/recovery/report'){
+   if(options.method!=='POST'||options.headers['X-Skelly-Hub-Token']!=='ui-test-token')return ok({error:'missing token'},403);
+   return ok({schema:'skell-recovery-report-v1',status:'previous_selection_retained',active_integrity_verified:true,observed_at:100,selection:{active:{version:'1.0.0',sha256:'a'.repeat(64)},failed:{version:'2.0.0',sha256:'b'.repeat(64)},failure:{reason:'startup_timeout',at:99},history:[{active:{version:'1.0.0',sha256:'a'.repeat(64)},candidate:{version:'2.0.0',sha256:'b'.repeat(64)},outcome:'startup_timeout',at:99}]}});
+  }
   if(path==='/api/diagnostics')return ok({hub_version:'0.12.1-dev',release_trust:'legacy-development',platform:'windows/amd64',server_configured:false,signed_in:false,installed_count:0,installed:[],missing_plugins:0,operation_active:false,uptime_seconds:93,go_heap_mb:4.1,go_goroutines:8});
   if(path==='/api/favorites'){
    const slug=JSON.parse(options.body).slug; const index=favorites.indexOf(slug);
@@ -162,6 +166,15 @@ def main():
         assert '0 verified local screenshots' in desktop.locator('.quick4-settings-status').inner_text()
         desktop.locator('[data-action=quick4-rescan]').click()
         assert desktop.locator('.quick4-art').count()==0, 'A rescan with no real captures must not generate fake screenshots'
+        desktop.locator('[data-action=recovery-report]').click()
+        assert desktop.locator('.dialog h2').inner_text() == 'Skell Recovery'
+        assert 'Previous selection retained' in desktop.locator('.dialog .modal-desc').inner_text()
+        assert 'Startup timed out' in desktop.locator('.dialog .system-details').first.inner_text()
+        assert 'Recent update outcomes' in desktop.locator('.dialog').inner_text()
+        desktop.screenshot(path=str(ROOT/'screenshot_recovery_fixture.png'))
+        desktop.locator('.dialog details summary').click()
+        assert 'startup_timeout' in desktop.locator('[aria-label="Recovery diagnostic export"]').input_value()
+        desktop.locator('.dialog [data-action=close]').click()
         desktop.locator('[data-action=health]').click()
         assert desktop.locator('.dialog h2').inner_text() == 'SkellyHub health'
         assert '1m 33s' in desktop.locator('.health-metrics').inner_text()

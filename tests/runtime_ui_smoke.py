@@ -48,6 +48,11 @@ def main():
                     assert 'Legacy QA' in page.locator('.system-details').inner_text()
                     assert expected in page.locator('.system-details').inner_text()
                     page.screenshot(path=str(ROOT/'screenshot_runtime_settings.png'))
+                    page.locator('[data-action=recovery-report]').click()
+                    assert page.locator('.dialog h2').inner_text() == 'Skell Recovery'
+                    assert 'not provisioned' in page.locator('.dialog .modal-desc').inner_text()
+                    page.screenshot(path=str(ROOT/'screenshot_runtime_recovery.png'))
+                    page.locator('.dialog [data-action=close]').click()
                     page.set_viewport_size({'width':390,'height':844})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     assert not errors, errors

@@ -348,6 +348,8 @@ func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/shared/") { a.handleShared(w,r); return }
 	if a.shared != nil && legacyBlocked(r.URL.Path) { jsonError(w,409,"Legacy account and install routes are disabled in shared mode"); return }
 	switch {
+	case r.URL.Path == "/api/recovery/report" && r.Method == "POST":
+		a.handleRecoveryReport(w,r)
 	case r.URL.Path == "/api/boot" && r.Method == "GET":
 		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion, "release_trust": releaseTrustStatus(), "shared_enabled": a.shared != nil})
 	case r.URL.Path == "/api/ping" && r.Method == "POST":
