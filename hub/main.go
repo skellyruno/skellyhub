@@ -96,6 +96,7 @@ type Hub struct {
 	shared *sharedConnection
 	mu              sync.Mutex
 	cfg             Settings
+	settingsExtra   settingsExtensions
 	jobs            map[string]*Job
 	root            string
 	sessionKey      string
@@ -153,6 +154,8 @@ func newHub() (*Hub, error) {
 			}
 			a.cfg = Settings{}
 			a.startupWarning = "Previous settings could not be read. A recovery copy was saved in the Skelly Hub data folder. Please review your connection and installed plugins."
+		} else {
+			a.settingsExtra=readSettingsExtensions(b,a.cfg)
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -204,7 +207,7 @@ func newHub() (*Hub, error) {
 	return a, err
 }
 func (a *Hub) saveLocked() error {
-	b, err := json.MarshalIndent(a.cfg, "", "  ")
+	b, err := encodeSettings(a.cfg,a.settingsExtra)
 	if err != nil {
 		return err
 	}
@@ -212,7 +215,9 @@ func (a *Hub) saveLocked() error {
 	tmp:=f.Name();defer os.Remove(tmp)
 	if _,err=f.Write(b);err==nil{err=f.Sync()}
 	closeErr:=f.Close();if err!=nil{return err};if closeErr!=nil{return closeErr}
-	return os.Rename(tmp,filepath.Join(a.root,"settings.json"))
+	if err=os.Rename(tmp,filepath.Join(a.root,"settings.json"));err!=nil{return err}
+	a.settingsExtra=readSettingsExtensions(b,a.cfg)
+	return nil
 }
 func (a *Hub) token() string {
 	a.mu.Lock()
