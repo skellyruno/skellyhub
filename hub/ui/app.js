@@ -2,7 +2,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', sharedEnabled:false, sharedStatus:null, sharedLibrary:null, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
   job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
@@ -336,7 +336,7 @@ function sharedLicensesPage(){
  if(lib){
   html+='<div class="license-layout"><section class="surface"><div class="eyebrow">ACCOUNT</div><h3>'+(lib.founder?'Founder':'Customer')+'</h3><p>'+ (lib.founder?'Complimentary entitlements are read from the same ownership ledger.':'Ownership is retrieved from the shared Store ledger.')+'</p></section><section class="surface"><div class="eyebrow">BRING A FRIEND</div><h3>'+money(lib.available_credit_cents)+'</h3><p>'+money(lib.pending_credit_cents)+' pending · '+money(lib.reserved_credit_cents)+' reserved</p><p>Referral code: <code class="shared-referral">'+escapeHTML(lib.referral_code||'')+'</code></p></section></div>';
   html+='<div class="section-head"><div><h2>My product library</h2><p>Actual shared ownership, not the local preview catalog.</p></div></div><section class="surface shared-products">';
-  for(const p of lib.products||[]){html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span></article>';}
+  for(const p of lib.products||[]){html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p></div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+'</article>';}
   if(!lib.products?.length)html+='<p>No products configured in this shared catalog.</p>';
   html+='</section>';
  }
@@ -564,6 +564,7 @@ async function onAction(action,slug){
     case 'shared-cancel':await sharedAction('cancel');return;
     case 'shared-logout':await sharedAction('logout');return;
     case 'shared-refresh':await refreshShared();render();return;
+    case 'shared-activate':if(state.sharedActivationBusy)return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;
     case 'details':details(slug);return;

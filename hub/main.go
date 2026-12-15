@@ -32,7 +32,7 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.2-dev"
+const HubVersion = "0.12.3-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.

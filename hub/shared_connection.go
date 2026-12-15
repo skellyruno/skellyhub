@@ -95,7 +95,8 @@ func(s *sharedConnection) clearPending(){s.request="";s.code="";s.verifier=[32]b
 func(s *sharedConnection) statusLocked()map[string]any{
     if !time.Now().Before(s.until){s.clearPending()}
     if !time.Now().Before(s.sessionUntil){s.token="";s.sessionUntil=time.Time{}}
-    out:=map[string]any{"enabled":true,"signed_in":s.token!="","pending":s.request!="","origin":s.origin}
+    _,nativeErr:=configuredNativePolicy()
+    out:=map[string]any{"enabled":true,"signed_in":s.token!="","pending":s.request!="","origin":s.origin,"native_activation":nativeErr==nil}
     if s.request!=""{out["code"]=s.code;out["approval_url"]=s.origin+"/hub/approve#"+s.request}
     return out
 }
@@ -191,6 +192,14 @@ func(a *Hub) handleShared(w http.ResponseWriter,r *http.Request){
         }
     }
     if r.Method!="POST"{jsonError(w,405,"Method not allowed");return}
+    // Serialize account changes and explicit activation against each other.
+    if !a.authMu.TryLock(){jsonError(w,409,"Another account or plugin operation is in progress");return};defer a.authMu.Unlock()
+    if path=="activate"{
+        var payload struct{Slug string `json:"slug"`}
+        if err:=readBody(r,&payload);err!=nil{jsonError(w,400,"Invalid activation request");return}
+        if err:=a.activateNative(r.Context(),payload.Slug);err!=nil{jsonError(w,409,err.Error());return}
+        jsonResponse(w,200,map[string]bool{"activated":true});return
+    }
     // The local CSRF guard runs before this route. Only empty bodies accepted.
     var data map[string]any
     if err:=readBody(r,&data);err!=nil||data==nil||len(data)!=0{jsonError(w,400,"Empty JSON object required");return}

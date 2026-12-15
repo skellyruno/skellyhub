@@ -47,6 +47,15 @@ func verifyPackage(f *os.File, expected string) (int64, error) {
 	return n, nil
 }
 
+// InspectVerifiedOpened verifies the signed digest before using the same
+// descriptor to determine the exact bundle name. No path is reopened.
+func InspectVerifiedOpened(f *os.File, expectedSHA string)(string,error){
+ if f==nil{return "",errors.New("Missing verified archive")}
+ size,err:=verifyPackage(f,expectedSHA);if err!=nil{return "",err}
+ zr,err:=zip.NewReader(f,size);if err!=nil{return "",err}
+ return inspectEntries(zr)
+}
+
 // InspectZip checks traversal, symlinks, decompressed size and exactly one VST3 bundle.
 // ZIP files may contain a wrapper directory but must not contain additional files outside the VST3 bundle.
 func InspectZip(filePath string) (*zip.ReadCloser, string, error) {
@@ -185,6 +194,13 @@ func InstallVST3ForBundle(zipPath, expectedSHA, targetDir, expectedBundle string
 		return "", err
 	}
 	defer f.Close()
+	return InstallVST3Opened(f, expectedSHA, targetDir, expectedBundle, true, commit)
+}
+
+// InstallVST3Opened consumes the original verified download descriptor. The
+// caller owns the handle. New installs refuse replacing an unmanaged bundle.
+func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string, replaceExisting bool, commit func(path string) error) (string,error) {
+	if f==nil {return "", errors.New("Missing verified archive")}
 	size, err := verifyPackage(f, expectedSHA)
 	if err != nil {
 		return "", err
@@ -272,6 +288,7 @@ func InstallVST3ForBundle(zipPath, expectedSHA, targetDir, expectedBundle string
 		return "", err
 	}
 	if _, err := os.Lstat(finalPath); err == nil {
+		if !replaceExisting {return "",errors.New("Existing unmanaged VST3 bundle refused")}
 		if err := os.Rename(finalPath, previous); err != nil {
 			return "", fmt.Errorf("cannot replace plugin (close the DAW first): %w", err)
 		}

@@ -40,7 +40,7 @@ func sharedProofValid(pub,message,sig []byte)bool{
  return ecdsa.Verify(&ecdsa.PublicKey{Curve:elliptic.P256(),X:x,Y:y},digest[:],new(big.Int).SetBytes(sig[:32]),new(big.Int).SetBytes(sig[32:]))
 }
 func verifySharedLicense(raw,product,pub []byte,keys map[uint32]ed25519.PublicKey)error{
- if len(raw)!=140||string(raw[:8])!="SKELLIC1"||len(product)!=16||!bytes.Equal(raw[12:28],product)||!hexValue(hex.EncodeToString(raw[28:44]),16){return errors.New("Invalid binary license identity")}
+ if len(raw)!=140||string(raw[:8])!="SKELLIC1"||len(product)!=16||!hexValue(hex.EncodeToString(product),16)||!bytes.Equal(raw[12:28],product)||!hexValue(hex.EncodeToString(raw[28:44]),16){return errors.New("Invalid binary license identity")}
  _,domain,err:=sharedDeviceDomains(pub);if err!=nil{return err}
  digest:=sha256.Sum256(append([]byte(domain),pub...))
  id:=binary.BigEndian.Uint32(raw[8:12]);key:=keys[id]
