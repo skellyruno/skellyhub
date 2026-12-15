@@ -197,9 +197,10 @@ func(a *Hub) handleShared(w http.ResponseWriter,r *http.Request){
     if r.Method!="POST"{jsonError(w,405,"Method not allowed");return}
     // Serialize account changes and explicit activation against each other.
     if !a.authMu.TryLock(){jsonError(w,409,"Another account or plugin operation is in progress");return};defer a.authMu.Unlock()
-    if path=="install"{
-        var payload struct{Slug string `json:"slug"`;Version string `json:"version"`}
+    if path=="install"||path=="rollback"{
+        var payload struct{Slug string `json:"slug"`;Version string `json:"version"`;Permit string `json:"permit"`;Confirm bool `json:"confirm"`}
         if err:=readBody(r,&payload);err!=nil||!isSlug(payload.Slug){jsonError(w,400,"Invalid signed installation request");return}
+        if path=="rollback"&&(!payload.Confirm||payload.Permit==""||len(payload.Permit)>512)||path=="install"&&(payload.Permit!=""||payload.Confirm){jsonError(w,400,"Explicit rollback confirmation and permit required");return}
         if _,ok:=stableReleaseVersion(payload.Version);!ok{jsonError(w,400,"Invalid stable release version");return}
         if _,err:=configuredNativePolicy();err!=nil{jsonError(w,409,"Native delivery trust not configured");return}
         a.mu.Lock()
@@ -208,7 +209,7 @@ func(a *Hub) handleShared(w http.ResponseWriter,r *http.Request){
         id:=randomHex(10)
         a.jobs[id]=&Job{ID:id,Slug:payload.Slug,State:"queued",Message:"Preparing signed release",CreatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
         a.mu.Unlock()
-        go a.runSharedInstall(id,payload.Slug,payload.Version)
+        go a.runSharedInstallAuthorized(id,payload.Slug,payload.Version,payload.Permit)
         jsonResponse(w,202,map[string]string{"job_id":id});return
     }
     a.mu.Lock();busy:=a.hasActiveInstallLocked();a.mu.Unlock()
