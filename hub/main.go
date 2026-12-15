@@ -332,7 +332,7 @@ func (a *Hub) requestGuard(host string) http.HandlerFunc {
 func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/boot" && r.Method == "GET":
-		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion})
+		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion, "release_trust": releaseTrustStatus()})
 	case r.URL.Path == "/api/ping" && r.Method == "POST":
 		a.mu.Lock()
 		a.lastPing = time.Now()
@@ -464,6 +464,7 @@ func (a *Hub) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	runtime.ReadMemStats(&mem)
 	jsonResponse(w, 200, map[string]interface{}{
 		"hub_version":       HubVersion,
+		"release_trust":     releaseTrustStatus(),
 		"platform":          runtime.GOOS + "/" + runtime.GOARCH,
 		"server_configured": configured,
 		"signed_in":         signedIn,

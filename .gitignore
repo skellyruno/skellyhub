@@ -27,3 +27,5 @@ private_ed25519_seed
 *.bundle
 .env.*
 !.env.example
+
+/screenshot_*.png

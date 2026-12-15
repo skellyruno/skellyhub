@@ -10,18 +10,18 @@ import os
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-INDEX = (ROOT / 'hub/ui/index.html').read_text().replace('<head>', '<head><base href="http://hub.test/">').replace(
+INDEX = (ROOT / 'hub/ui/index.html').read_text(encoding="utf-8").replace('<head>', '<head><base href="http://hub.test/">').replace(
     '<link rel="stylesheet" href="/ui/style.css">', ''
 ).replace('<script src="/ui/app.js" defer></script>', '')
-STYLE = (ROOT / 'hub/ui/style.css').read_text()
-SCRIPT = (ROOT / 'hub/ui/app.js').read_text()
-PRODUCTS = json.loads((ROOT / 'hub/ui/catalog.json').read_text())['products']
+STYLE = (ROOT / 'hub/ui/style.css').read_text(encoding="utf-8")
+SCRIPT = (ROOT / 'hub/ui/app.js').read_text(encoding="utf-8")
+PRODUCTS = json.loads((ROOT / 'hub/ui/catalog.json').read_text(encoding="utf-8"))['products']
 MOCK = r'''({products,welcomeSeen=true,showWelcome=false,configured=false,recovered=false}) => {
  const favorites=[]; const state={api_url:configured?'http://127.0.0.1:8765':'',email:'',signed_in:false,installed:{},favorites,low_power:false,ui_scale:85,vst3_path:'C:\\Program Files\\Common Files\\VST3',install_location:'system',welcome_seen:welcomeSeen,show_welcome:showWelcome,startup_warning:recovered?'Old settings were backed up. Review your connection and installed plugins.':''};
  window.__hubMockState=state;
  const ok=(data,status=200)=>({ok:status<400,status,json:async()=>data});
  window.fetch=async(path,options={})=>{
-  if(path==='/api/boot')return ok({csrf:'ui-test-token',version:'0.12.0'});
+  if(path==='/api/boot')return ok({csrf:'ui-test-token',version:'0.12.1-dev',release_trust:'legacy-development'});
   if(path==='/api/state')return ok(state);
   if(path==='/api/activity')return ok({jobs:[]});
   if(path==='/api/preferences'){Object.assign(state,JSON.parse(options.body));return ok({low_power:state.low_power,ui_scale:state.ui_scale,welcome_seen:state.welcome_seen,show_welcome:state.show_welcome,install_location:state.install_location,vst3_path:state.install_location==='system'?'C:\\Program Files\\Common Files\\VST3':'C:\\Users\\Test\\VST3'});}
@@ -29,7 +29,7 @@ MOCK = r'''({products,welcomeSeen=true,showWelcome=false,configured=false,recove
   if(path==='/api/auth/login'){state.signed_in=true;state.email=JSON.parse(options.body).email;return ok({email:state.email});}
   if(path==='/api/auth/register')return ok({email:JSON.parse(options.body).email});
   if(path==='/api/quick4')return ok({artwork:{},count:0});
-  if(path==='/api/diagnostics')return ok({hub_version:'0.12.0',platform:'windows/amd64',server_configured:false,signed_in:false,installed_count:0,installed:[],missing_plugins:0,operation_active:false,uptime_seconds:93,go_heap_mb:4.1,go_goroutines:8});
+  if(path==='/api/diagnostics')return ok({hub_version:'0.12.1-dev',release_trust:'legacy-development',platform:'windows/amd64',server_configured:false,signed_in:false,installed_count:0,installed:[],missing_plugins:0,operation_active:false,uptime_seconds:93,go_heap_mb:4.1,go_goroutines:8});
   if(path==='/api/favorites'){
    const slug=JSON.parse(options.body).slug; const index=favorites.indexOf(slug);
    if(index>=0)favorites.splice(index,1);else favorites.push(slug);
@@ -144,6 +144,12 @@ def main():
         desktop.keyboard.press('Escape')
         desktop.locator('[data-nav=settings]').click()
         assert desktop.locator('.settings-tools').count()==1
+        assert 'Legacy QA' in desktop.locator('.system-details').inner_text()
+        assert '0.12.1-dev' in desktop.locator('.system-details').inner_text()
+        assert desktop.locator('.footer-muted').inner_text()=='· HUB BUILD 0.12.1-dev'
+        desktop.locator('#toast-layer .toast').first.wait_for(state='detached',timeout=7000) if desktop.locator('#toast-layer .toast').count() else None
+        desktop.mouse.move(1100,140)
+        desktop.screenshot(path=str(ROOT/'screenshot_release_trust.png'))
         assert desktop.locator('#install-location-input').input_value()=='system'
         assert 'FL Studio compatible' in desktop.locator('#install-location-input').inner_text()
         desktop.locator('#install-location-input').select_option('user')
@@ -214,6 +220,7 @@ def main():
         assert 'WINDOWS' not in welcome.locator('.welcome-bottom').inner_text()
         assert 'VST3' not in welcome.locator('.welcome-bottom').inner_text()
         assert welcome.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        assert welcome.locator('.welcome-build').inner_text()=='HUB / 0.12.1-dev'
         welcome.screenshot(path=str(ROOT/'screenshot_welcome.png'))
         welcome.locator('[data-welcome=signin]').click()
         assert 'Configure server' in welcome.locator('.welcome-copy').inner_text()
