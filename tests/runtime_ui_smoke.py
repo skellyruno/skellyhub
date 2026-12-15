@@ -1,6 +1,7 @@
 """Actual Go Hub + embedded browser frontend, no mocked API or remote account."""
 import os
 import queue
+import re
 import subprocess
 import tempfile
 import threading
@@ -12,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    source = (ROOT / 'hub' / 'main.go').read_text(encoding='utf-8')
+    match = re.search(r'\bconst\s+HubVersion\s*=\s*"([^"]+)"', source)
+    assert match, 'Cannot determine source version'
+    expected = match.group(1)
     with tempfile.TemporaryDirectory(prefix='skelly-runtime-qa-') as tmp:
         work = Path(tmp)
         exe = work / ('hub.exe' if os.name == 'nt' else 'hub')
@@ -33,7 +38,7 @@ def main():
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     page.goto(url, timeout=20000)
                     page.locator('#welcome-screen:visible').wait_for(timeout=15000)
-                    assert page.locator('.welcome-build').inner_text() == 'HUB / 0.12.1-dev'
+                    assert page.locator('.welcome-build').inner_text() == 'HUB / ' + expected
                     page.screenshot(path=str(ROOT/'screenshot_runtime_welcome.png'))
                     page.locator('[data-welcome=continue]').click()
                     page.locator('.hero h1').wait_for(timeout=15000)
@@ -41,7 +46,7 @@ def main():
                     page.screenshot(path=str(ROOT/'screenshot_runtime_home.png'))
                     page.locator('[data-nav=settings]').click()
                     assert 'Legacy QA' in page.locator('.system-details').inner_text()
-                    assert '0.12.1-dev' in page.locator('.system-details').inner_text()
+                    assert expected in page.locator('.system-details').inner_text()
                     page.screenshot(path=str(ROOT/'screenshot_runtime_settings.png'))
                     page.set_viewport_size({'width':390,'height':844})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
