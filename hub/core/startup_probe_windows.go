@@ -38,7 +38,8 @@ func probeCall(name string,args ...uintptr)error{
 // staged-tree verification. It is NOT a sandbox for untrusted code. The
 // signed Hub must implement health-only startup before accessing its profile.
 func RunHubStartupProbe(ctx context.Context,stage StagedApplication)error{
- return runContainedProbe(ctx,stage.Executable,[]string{"--startup-health"})
+ if _,ok:=appVersion(stage.Version);!ok{return errors.New("invalid staged version for startup probe")}
+ return runContainedProbe(ctx,stage.Executable,[]string{"--startup-health",stage.Version})
 }
 
 // Launch suspended, bind to a kill-on-close single-process job, then resume.

@@ -8,6 +8,9 @@ import (
  "io"
  "net"
  "net/http"
+ "regexp"
+ "strconv"
+ "strings"
  "time"
 )
 
@@ -15,7 +18,11 @@ import (
 // credentials, recovering installs, starting a browser or contacting a server.
 // It proves embedded assets and the native loopback request guard work. It
 // intentionally does not test customer-mode migrations or full browser launch.
-func startupHealth()error{
+func startupHealth(expected string)error{
+ // A development or differently versioned binary must never satisfy a stable
+ // release's health gate, even when the executable bytes are validly signed.
+ if !regexp.MustCompile(`^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$`).MatchString(expected)||expected!=HubVersion{return errors.New("startup health version mismatch")}
+ for _,part:=range strings.Split(expected,"."){if _,err:=strconv.ParseUint(part,10,32);err!=nil{return errors.New("invalid startup health version")}}
  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
  catalog,err:=assetFS.ReadFile("ui/catalog.json");if err!=nil{return err}
  var offline Catalog

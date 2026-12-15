@@ -81,7 +81,12 @@ jobs:
         working-directory: hub
         shell: pwsh
         run: |
-          $env:SKELL_HUB_HEALTH_EXE = (Resolve-Path ../dist/SkellyHub.exe).Path
+          # Separate local-only fixture. Never upload it or relabel the normal development artifact.
+          $fixture = Join-Path $env:RUNNER_TEMP 'SkellyHub-health-fixture.exe'
+          $env:SKELL_HUB_HEALTH_VERSION = '0.12.4'
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.HubVersion=$env:SKELL_HUB_HEALTH_VERSION" -o $fixture .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:SKELL_HUB_HEALTH_EXE = $fixture
           go test -race -count=1 -v -run '^TestActualHubStartupProbe$' ./core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build independent staging helper (unprovisioned)

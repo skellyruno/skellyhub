@@ -145,3 +145,12 @@ func TestActualStagedApplicationLaunchHealth(t *testing.T){
  if s,e:=TryApplicationUpdate(ctx,root,policy,good,allowFixture,probe("healthy"));e!=nil||s.Active!=good||s.Previous==nil||*s.Previous!=old{t.Fatal("healthy launch not selected",s,e)}
  t.Log("actual signed staged executable: successful startup, nonzero exit, timeout, healthy replacement verified")
 }
+
+func TestCancelledBaselineCannotCommit(t *testing.T){
+ root:=t.TempDir();p,old,_:=stagedSelectionFixture(t,root)
+ ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+ calls:=0
+ authorize:=func(ReleaseManifest)error{calls++;if calls==2{cancel()};return nil}
+ if err:=InitializeApplication(ctx,root,p,old,authorize,healthyFixture);!errors.Is(err,context.Canceled){t.Fatal("cancelled baseline accepted",err)}
+ if _,err:=os.Lstat(filepath.Join(root,selectionFile));!os.IsNotExist(err){t.Fatal("cancelled baseline changed selection",err)}
+}

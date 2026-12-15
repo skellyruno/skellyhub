@@ -89,7 +89,7 @@ func writeSelection(root string,s ApplicationSelection)error{
  path:=f.Name();defer os.Remove(path)
  _,err=f.Write(raw);if err==nil{err=f.Sync()}
  closeErr:=f.Close();if err!=nil{return err};if closeErr!=nil{return closeErr}
- return os.Rename(path,filepath.Join(root,selectionFile))
+ return replaceApplicationSelection(path,filepath.Join(root,selectionFile))
 }
 func withAppLock(root string)(func(),error){
  if err:=plainDirectory(root);err!=nil{return nil,err}
@@ -115,6 +115,7 @@ func InitializeApplication(ctx context.Context,root string,policy ApplicationPol
  if err=probeApplication(ctx,stage,health);err!=nil{return err}
  if _,m,err=verifyAppRef(root,policy,baseline);err!=nil{return err}
  if err=authorize(m);err!=nil{return err}
+ if err=ctx.Err();err!=nil{return err}
  return writeSelection(root,ApplicationSelection{Active:baseline})
 }
 

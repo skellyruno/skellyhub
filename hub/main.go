@@ -32,7 +32,9 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.4-dev"
+// Release builds may pin the exact version using a trusted linker setting.
+// The normal development artifact remains explicitly marked as development.
+var HubVersion = "0.12.4-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.
@@ -1417,10 +1419,12 @@ func launch(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 func main() {
-	if len(os.Args)==2 && os.Args[1]=="--startup-health" {
-		if err:=startupHealth();err!=nil{log.Print(err);os.Exit(1)}
-		return
-	}
+	if len(os.Args)>1 && os.Args[1]=="--startup-health" {
+        // Never fall through into customer-mode startup on malformed probe arguments.
+        if len(os.Args)!=3 {log.Print("Expected exact package version for startup health");os.Exit(1)}
+        if err:=startupHealth(os.Args[2]);err!=nil{log.Print(err);os.Exit(1)}
+        return
+    }
 	headless := flag.Bool("headless", false, "Do not open a window; print localhost URL for testing")
 	flag.Parse()
 	unlock,err:=core.LockHubProfile(homeDir());if err!=nil{log.Fatal(err)};defer unlock()
