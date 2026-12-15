@@ -1,0 +1,9 @@
+{$SKELLY_HUB_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy hub-api:8000
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    -Server
+  }
+}

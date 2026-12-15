@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <meta name="theme-color" content="#060806">
+ <title>SKELLY HUB — Your plugin universe</title>
+ <link rel="stylesheet" href="/ui/style.css">
+ <script src="/ui/app.js" defer></script>
+</head>
+<body class="compact-ui">
+ <div class="app-shell">
+  <aside class="sidebar" aria-label="Main navigation">
+   <div class="brand"><span class="brand-mark"><img src="/ui/skelly-skull.png" alt="" width="36" height="36"></span><div>SKELLY<span>HUB</span><small>SOFTWARE ECOSYSTEM</small></div></div>
+   <div class="nav-label">YOUR UNIVERSE</div>
+   <nav class="primary-nav">
+    <button class="nav-button active" data-nav="home"><span class="nav-icon">⌂</span> Home <span class="nav-key">01</span></button>
+    <button class="nav-button" data-nav="discover"><span class="nav-icon">▦</span> Discover <span class="nav-key">02</span></button>
+    <button class="nav-button" data-nav="installed"><span class="nav-icon">⬡</span> My plugins <span class="nav-counter" id="nav-installed-count">0</span></button>
+    <button class="nav-button" data-nav="licenses"><span class="nav-icon">◇</span> Licenses <span class="nav-key">04</span></button>
+    <button class="nav-button" data-nav="help"><span class="nav-icon">?</span> Help center <span class="nav-key">05</span></button>
+    <button class="nav-button" data-nav="settings"><span class="nav-icon">⚙</span> Settings <span class="nav-key">06</span></button>
+   </nav>
+   <div class="sidebar-grow"></div>
+   <div class="side-info"><span class="side-status-dot"></span><span id="connection-caption">Checking connection</span><small>RELEASE CHANNEL · STABLE</small></div>
+   <button class="side-account" id="account-button"><span class="account-icon">S</span><span><strong id="account-name">SKELLY ACCOUNT</strong><small id="account-sub">Sign in to manage licenses</small></span><span class="side-arrow">↗</span></button>
+  </aside>
+  <main class="main-content">
+   <header class="topbar"><div class="breadcrumbs">SKELLY / <strong id="crumb-page">HOME</strong></div><div class="top-controls"><span class="small-led" aria-hidden="true"></span><span class="topline" id="catalog-mode-label">PREVIEW LIBRARY</span><button id="job-status" class="install-chip" data-action="job-status" hidden>↓ 0% · Installing</button><button id="refresh-btn" class="icon-button" title="Refresh catalog" aria-label="Refresh catalog">↻</button><button class="top-account" id="top-account-btn">SIGN IN <span>→</span></button></div></header>
+   <div id="app-content" tabindex="-1"><div class="loading">LOADING SKELLY HUB<span class="loading-bars" aria-hidden="true">▮ ▯ ▮ ▯</span></div></div>
+   <footer class="footer"><span>© SKELLY SOFTWARE <span class="footer-muted">· HUB BUILD 0.9</span></span><span>MADE TO CREATE. <strong>BUILT TO BELONG.</strong></span></footer>
+  </main>
+ </div>
+ <div id="welcome-screen" class="welcome-screen" hidden>
+  <div class="welcome-scene" aria-hidden="true">
+   <div class="welcome-scene-tile tile-a"><span class="scene-brand">SKELLY / EQ</span><div class="scene-chart"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="scene-caption">TONE SHAPER</span></div>
+   <div class="welcome-scene-tile tile-b"><span class="scene-brand">SKELLYTUNE</span><div class="scene-dial"><div></div></div><span class="scene-caption">YOUR SOUND. YOUR WAY.</span></div>
+   <div class="welcome-scene-tile tile-c"><span class="scene-brand">SCRATCHPAD</span><div class="scene-wave">⌁ ╱╲ ╱╲ ⌁</div><span class="scene-caption">PLAYBACK ENGINE</span></div>
+   <div class="welcome-scene-tile tile-d"><span class="scene-brand">SKELLYMOTION</span><div class="scene-timeline"><i></i><i></i><i></i></div><span class="scene-caption">CREATIVE WORKFLOW</span></div>
+  </div>
+  <div class="welcome-shade" aria-hidden="true"></div>
+  <section class="welcome-card" role="dialog" aria-modal="true" aria-label="SkellyHub welcome" tabindex="-1">
+   <div class="welcome-card-top"><span class="welcome-pill"><span class="welcome-status-dot"></span> SKELLY ECOSYSTEM</span><span class="welcome-build">HUB / 0.9</span></div>
+   <div class="welcome-mark" aria-hidden="true"><img src="/ui/skelly-skull.png" alt="" width="66" height="66"></div>
+   <div class="welcome-copy" id="welcome-card-content"></div>
+   <div class="welcome-bottom"><span class="welcome-bottom-led" aria-hidden="true"></span><span id="welcome-connection">PREVIEW CATALOG</span></div>
+  </section>
+ </div>
+ <div id="toast-layer" class="toast-layer" aria-live="polite"></div>
+ <div id="dialog-layer" class="dialog-layer" hidden></div>
+</body>
+</html>

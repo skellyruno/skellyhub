@@ -1,0 +1,42 @@
+services:
+  hub-api:
+    build: .
+    restart: unless-stopped
+    environment:
+      SKELLY_DATA_DIR: /data
+      SKELLY_PRODUCTION: '1'
+      SKELLY_CHECKOUT_BASE: https://${SKELLY_HUB_DOMAIN}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    volumes:
+      - hub_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      SKELLY_HUB_DOMAIN: ${SKELLY_HUB_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - hub-api
+    networks:
+      - internal
+
+networks:
+  internal:
+volumes:
+  hub_data:
+  caddy_data:
+  caddy_config:

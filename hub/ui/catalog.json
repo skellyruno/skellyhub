@@ -1,0 +1,265 @@
+{
+  "products": [
+    {
+      "slug": "skellytune-mini",
+      "name": "SkellyTune mini",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skelltune-mini",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skelly-deesser",
+      "name": "Skelly DeEsser",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-deesser-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skelly-eq",
+      "name": "Skelly EQ",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-eq-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skelly-master",
+      "name": "Skelly Master",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-master-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "checkmate",
+      "name": "Checkmate",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-chess-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "scratchpad",
+      "name": "ScratchPad",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-scratch-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "stopdial",
+      "name": "StopDial",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-stop-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-separator",
+      "name": "Skell Separator",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-separator-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-spectre",
+      "name": "SkellSpectre",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-spectre-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-fan",
+      "name": "Skell Fan",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-fan-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-choir",
+      "name": "Skell Choir",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-choir-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-delay",
+      "name": "Skell Delay",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-delay-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-gate",
+      "name": "Skell Gate",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-gate-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-rack",
+      "name": "Skell Rack",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-rack-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-key",
+      "name": "Skell Key",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-key-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-autotune",
+      "name": "Skell AutoTune",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-autotune-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skellymotion",
+      "name": "SkellyMotion",
+      "kind": "app",
+      "repo": "https://github.com/skellyruno/LYRICFORGE",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "flp-modifier",
+      "name": "FLP Modifier",
+      "kind": "tool",
+      "repo": null,
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "flp-cleaner",
+      "name": "FLP Cleaner",
+      "kind": "tool",
+      "repo": "https://github.com/skellyruno/fl-studio-project-cleaner-",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-adliblab",
+      "name": "Skell AdlibLab",
+      "kind": "plugin",
+      "repo": null,
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-necromancer",
+      "name": "Skell Necromancer",
+      "kind": "plugin",
+      "repo": null,
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-silence",
+      "name": "Skell Silence",
+      "kind": "plugin",
+      "repo": null,
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-glitch",
+      "name": "Skell Glitch",
+      "kind": "plugin",
+      "repo": null,
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-preset",
+      "name": "Skell Preset",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-preset-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-flang",
+      "name": "Skell Flang",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-flang-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    },
+    {
+      "slug": "skell-spacer",
+      "name": "Skell Spacer",
+      "kind": "plugin",
+      "repo": "https://github.com/skellyruno/skell-spacer-vst",
+      "tier": "unconfigured",
+      "trial_days": 0,
+      "description": "Release not published yet",
+      "release": null
+    }
+  ],
+  "updated_at": null
+}

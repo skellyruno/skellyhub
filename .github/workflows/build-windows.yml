@@ -1,0 +1,79 @@
+name: Skelly Hub — Windows EXE and Setup
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install -r server/requirements.txt pytest
+      - name: Test licenses and API
+        run: python -m pytest -q server/tests
+      - name: Install Chromium smoke-test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+      - name: Smoke-test desktop, compact and mobile UI
+        run: python tests/ui_smoke.py
+      - name: Validate embedded JavaScript
+        run: node --check hub/ui/app.js
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: hub/go.mod
+      - name: Test package installer
+        working-directory: hub
+        run: go test ./...
+      - name: Exercise Windows account, trial, download and install flow
+        run: python tests/integration_smoke.py
+      - name: Create output directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force dist | Out-Null
+      - name: Build native 64-bit GUI executable
+        working-directory: hub
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+          SKELLY_PUBLIC_API_URL: ${{ vars.SKELLY_PUBLIC_API_URL }}
+        shell: pwsh
+        run: |
+          $flags = '-s -w -H=windowsgui'
+          if ($env:SKELLY_PUBLIC_API_URL) {
+            $flags += " -X main.defaultServerURL=$env:SKELLY_PUBLIC_API_URL"
+          }
+          go build -trimpath -ldflags $flags -o ../dist/SkellyHub.exe .
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Package Windows installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Inno Setup compiler not found: $compiler" }
+          & $compiler "installer\SkellyHub.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload downloadable EXEs
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkellyHub-Windows-x64-unsigned
+          path: |
+            dist/SkellyHub.exe
+            dist/SkellyHubSetup.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,9 @@
+SkellyHub v0.12 (developer preview)
+
+- Verified local native Quick4 screenshot support in Discover, featured cards and product detail pages.
+- Security: accept only clean-source locally-rebuilt Quick4 four-scene output, validate PNG bytes/sizes and reject path traversal.
+- Performance: lazy image decoding, no image polling or plugin builds at Hub launch.
+- Settings: explicit Quick4 rescan and capture status.
+- Catalog: adds Skell Preset, Skell Flang and Skell Spacer as unreleased previews.
+- Existing Windows VST3 install and licensing behavior preserved from v0.11.
+- No actual Quick4 capture was mounted in this isolated runtime; verified captures will appear on the Windows machine where they were created.
