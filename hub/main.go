@@ -78,6 +78,7 @@ type Settings struct {
 	UIScale         int                `json:"ui_scale"`
 	WelcomeSeen     bool               `json:"welcome_seen"`
 	ShowWelcome     bool               `json:"show_welcome"`
+	UpdateNotifications bool           `json:"update_notifications"`
 	InstallLocation string             `json:"install_location"` // system (FL Studio) or user (developer preview)
 }
 type Job struct {
@@ -359,7 +360,7 @@ func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
 		a.closeOnce.Do(func() { close(a.quit) })
 	case r.URL.Path == "/api/state" && r.Method == "GET":
 		a.mu.Lock()
-		settings := map[string]interface{}{"api_url": a.cfg.APIURL, "email": a.cfg.Email, "connected": a.cfg.APIURL != "", "signed_in": a.cfg.ProtectedToken != "", "device": a.cfg.DeviceID[:8], "installed": a.cfg.Installed, "favorites": a.cfg.Favorites, "hub_version": HubVersion, "vst3_path": preferredVST3Dir(a.cfg.InstallLocation), "install_location": a.cfg.InstallLocation, "vst3_system_path": systemVST3Dir(), "vst3_user_path": userVST3Dir(), "low_power": a.cfg.LowPower, "ui_scale": a.cfg.UIScale, "welcome_seen": a.cfg.WelcomeSeen, "show_welcome": a.cfg.ShowWelcome, "startup_warning": a.startupWarning}
+		settings := map[string]interface{}{"api_url": a.cfg.APIURL, "email": a.cfg.Email, "connected": a.cfg.APIURL != "", "signed_in": a.cfg.ProtectedToken != "", "device": a.cfg.DeviceID[:8], "installed": a.cfg.Installed, "favorites": a.cfg.Favorites, "hub_version": HubVersion, "vst3_path": preferredVST3Dir(a.cfg.InstallLocation), "install_location": a.cfg.InstallLocation, "vst3_system_path": systemVST3Dir(), "vst3_user_path": userVST3Dir(), "low_power": a.cfg.LowPower, "ui_scale": a.cfg.UIScale, "welcome_seen": a.cfg.WelcomeSeen, "show_welcome": a.cfg.ShowWelcome, "update_notifications": a.cfg.UpdateNotifications, "startup_warning": a.startupWarning}
 		a.mu.Unlock()
 		if a.shared != nil { settings["api_url"] = a.shared.origin; settings["email"] = ""; settings["signed_in"] = false; settings["connected"] = false }
 		jsonResponse(w, 200, settings)
@@ -611,13 +612,14 @@ func (a *Hub) handlePreferences(w http.ResponseWriter, r *http.Request) {
 		UIScale         *int    `json:"ui_scale"`
 		WelcomeSeen     *bool   `json:"welcome_seen"`
 		ShowWelcome     *bool   `json:"show_welcome"`
+		UpdateNotifications *bool `json:"update_notifications"`
 		InstallLocation *string `json:"install_location"`
 	}
 	if err := readBody(r, &body); err != nil {
 		jsonError(w, 400, err.Error())
 		return
 	}
-	if body.LowPower == nil && body.UIScale == nil && body.WelcomeSeen == nil && body.ShowWelcome == nil && body.InstallLocation == nil {
+	if body.LowPower == nil && body.UIScale == nil && body.WelcomeSeen == nil && body.ShowWelcome == nil && body.InstallLocation == nil && body.UpdateNotifications == nil {
 		jsonError(w, 400, "No display preference supplied")
 		return
 	}
@@ -651,17 +653,18 @@ func (a *Hub) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	if body.ShowWelcome != nil {
 		a.cfg.ShowWelcome = *body.ShowWelcome
 	}
+	if body.UpdateNotifications != nil { a.cfg.UpdateNotifications = *body.UpdateNotifications }
 	err := a.saveLocked()
 	if err != nil {
 		a.cfg = original
 	}
-	power, scale, seen, show, location := a.cfg.LowPower, a.cfg.UIScale, a.cfg.WelcomeSeen, a.cfg.ShowWelcome, a.cfg.InstallLocation
+	power, scale, seen, show, location, updates := a.cfg.LowPower, a.cfg.UIScale, a.cfg.WelcomeSeen, a.cfg.ShowWelcome, a.cfg.InstallLocation, a.cfg.UpdateNotifications
 	a.mu.Unlock()
 	if err != nil {
 		jsonError(w, 500, "Could not save display preferences")
 		return
 	}
-	jsonResponse(w, 200, map[string]interface{}{"low_power": power, "ui_scale": scale, "welcome_seen": seen, "show_welcome": show, "install_location": location, "vst3_path": preferredVST3Dir(location)})
+	jsonResponse(w, 200, map[string]interface{}{"low_power": power, "ui_scale": scale, "welcome_seen": seen, "show_welcome": show, "update_notifications": updates, "install_location": location, "vst3_path": preferredVST3Dir(location)})
 }
 func (a *Hub) handleOpenVST3Folder(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()

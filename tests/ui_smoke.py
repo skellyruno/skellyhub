@@ -331,6 +331,22 @@ def main():
         assert shared.locator('[data-action=shared-install]').count()==0
         shared.evaluate("state.sharedCheckedAt=Date.now();setPage('licenses')")
         shared.screenshot(path=str(ROOT/'screenshot_shared_updates_fixture.png'))
+        shared.evaluate("""() => {
+          state.updateNotifications=true;state.updateAttemptAt=0;
+          window.__notificationFetches=0;
+          const prior=window.fetch;
+          window.fetch=async(path,opts={})=>{
+            if(path==='/api/shared/library')window.__notificationFetches++;
+            return prior(path,opts);
+          };
+        }""")
+        shared.evaluate("maybeNotifyUpdates()")
+        shared.wait_for_function("state.updateChecking===false && window.__notificationFetches===1")
+        assert shared.evaluate("state.updateNoticeKey")== 'paid:1.10.0'
+        shared.evaluate("maybeNotifyUpdates()")
+        assert shared.evaluate("window.__notificationFetches")==1
+        shared.evaluate("state.updateNotifications=false;state.updateAttemptAt=0;maybeNotifyUpdates()")
+        assert shared.evaluate("window.__notificationFetches")==1
         shared.screenshot(path=str(ROOT/'screenshot_shared_library_fixture.png'))
         shared.set_viewport_size({'width':390,'height':844})
         assert shared.evaluate('document.documentElement.scrollWidth<=innerWidth')

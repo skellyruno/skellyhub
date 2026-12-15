@@ -2,7 +2,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, updateNotifications:false, updateAttemptAt:0, updateNoticeKey:'', updateChecking:false, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
   job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
@@ -89,7 +89,7 @@ function welcomeAction(action){
  if(action==='signin'||action==='register'){openWelcome(action==='signin'?'login':'register')}
 }
 let heartbeat=null;
-function sendHeartbeat(){api('/api/ping','POST',{}).catch(()=>{});}
+function sendHeartbeat(){api('/api/ping','POST',{}).catch(()=>{});void maybeNotifyUpdates();}
 function startHeartbeat(){
   if(heartbeat)clearInterval(heartbeat);
   heartbeat=setInterval(sendHeartbeat,60000);
@@ -177,7 +177,7 @@ async function refresh(silent=false,snapshot=null){
   const refreshBtn=$('#refresh-btn');if(refreshBtn){refreshBtn.classList.add('is-loading');refreshBtn.disabled=true;refreshBtn.setAttribute('aria-busy','true')}
   try{
     const [device,store,activity]=await Promise.all([snapshot?Promise.resolve(snapshot):api('/api/state'),api('/api/catalog'+(silent?'':'?fresh=1')),api('/api/activity').catch(()=>({jobs:[]}))]);
-    state.installed=device.installed||{};state.favorites=Array.isArray(device.favorites)?device.favorites:[];
+    state.installed=device.installed||{};state.updateNotifications=!!device.update_notifications;state.favorites=Array.isArray(device.favorites)?device.favorites:[];
     state.lowPower=!!device.low_power;state.uiScale=device.ui_scale===100?100:85;state.showWelcome=!!device.show_welcome;state.welcomeSeen=state.welcomeSeen||!!device.welcome_seen;state.vst3Path=device.vst3_path||'';state.installLocation=device.install_location||'system';setPowerMode();applyUIScale();
     state.activity=Array.isArray(activity.jobs)?activity.jobs:[];
     const activeJob=state.activity.find(j=>j.state==='running'||j.state==='queued');
@@ -333,6 +333,27 @@ function latestSharedRelease(versions){
  if(!Array.isArray(versions)||!versions.length||versions.length>32||versions.some(v=>!stableParts(v)))return '';
  return versions.reduce((a,b)=>compareStableVersions(a,b)===1?a:b);
 }
+// Opt-in checks while the Hub is visible, signed in and idle. This is
+// discovery only; the signed installer remains a separate explicit action.
+async function maybeNotifyUpdates(now=Date.now()){
+ if(!state.updateNotifications||!state.sharedEnabled||!state.sharedStatus?.signed_in||document.hidden||busy()||state.refreshing||state.sharedActivationBusy||state.updateChecking)return;
+ if(now<state.updateAttemptAt||now-state.updateAttemptAt<15*60*1000)return;
+ state.updateAttemptAt=now;state.updateChecking=true;
+ // Do not compete with account changes or silently apply stale responses.
+ const oldStatus=state.sharedStatus;
+ try{
+  const lib=await api('/api/shared/library');
+  if(!state.updateNotifications||state.sharedStatus!==oldStatus||!state.sharedStatus?.signed_in)return;
+  state.sharedLibrary=lib;state.sharedCheckedAt=Date.now();
+  const pending=Object.keys(state.installed).sort().map(slug=>({slug,...sharedUpdateInfo(slug)})).filter(x=>x.kind==='update');
+  const key=pending.map(x=>x.slug+':'+x.version).join('|');
+  if(key&&key!==state.updateNoticeKey)toast(pending.length+' verified release listing'+(pending.length===1?' has':'s have')+' an update. Open My plugins to review.');
+  state.updateNoticeKey=key;
+  if(['home','installed','licenses'].includes(state.page)&&!document.hidden)render();
+ }catch{
+  if(state.sharedStatus===oldStatus){state.sharedLibrary=null;state.sharedCheckedAt=0;if(['home','installed','licenses'].includes(state.page)&&!document.hidden)render();}
+ }finally{state.updateChecking=false}
+}
 function sharedFresh(){return !!state.sharedLibrary&&!!state.sharedStatus?.signed_in&&Date.now()>=state.sharedCheckedAt&&Date.now()-state.sharedCheckedAt<15*60*1000}
 function sharedUpdateInfo(slug){
  const p=state.sharedLibrary?.products?.find(p=>p.slug===slug),local=state.installed[slug];
@@ -406,6 +427,7 @@ function settingsPage(){return `<div class="view-content"><header class="page-he
  <section class="surface settings-card"><div class="surface-icon">◈</div><h3>Performance & display</h3><p>Skelly Hub now starts in a compact 85% layout. Switch back to original-sized controls whenever you prefer, without changing your system display settings.</p>
  <label class="preference-toggle"><span><strong>Compact interface · 15% smaller</strong><small>More room for your library · recommended</small></span><input id="compact-ui-input" type="checkbox" ${state.uiScale===85?'checked':''} aria-label="Use compact interface"><span class="toggle-track" aria-hidden="true"></span></label>
  <label class="preference-toggle"><span><strong>Show welcome on startup</strong><small>Show “Your plugin universe” whenever SkellyHub opens; first launch always shows it</small></span><input id="show-welcome-input" type="checkbox" ${state.showWelcome?'checked':''} aria-label="Show welcome screen on startup"><span class="toggle-track" aria-hidden="true"></span></label>
+  ${state.sharedEnabled?`<label class="preference-toggle"><span><strong>Update notifications</strong><small>Check shared releases while Hub is open. Never install automatically.</small></span><input id="update-notifications-input" type="checkbox" ${state.updateNotifications?'checked':''} aria-label="Update notifications"><span class="toggle-track" aria-hidden="true"></span></label>`:''}
   <label class="preference-toggle"><span><strong>Low-power display mode</strong><small>Pause ambient animation and simplify shadows on slower PCs</small></span><input id="low-power-input" type="checkbox" ${state.lowPower?'checked':''} aria-label="Low-power display mode"><span class="toggle-track" aria-hidden="true"></span></label><p class="hint">These preferences are saved locally. The welcome screen never forces sign-in.</p><button class="outline-button welcome-preview-link" data-action="open-welcome">↗ Preview welcome screen</button></section>
  <section class="surface settings-card quick4-settings"><div class="surface-icon">◉</div><h3>Real plugin artwork · Quick4</h3><p>SkellyHub displays genuine native plugin editor screenshots captured by SkellCore Quick4. No generated preview images or remote artwork downloads.</p>
  <div class="quick4-settings-status"><span class="quick4-led" aria-hidden="true"></span><strong>${Object.keys(state.artworks).length} verified local screenshot${Object.keys(state.artworks).length===1?'':'s'}</strong></div>
@@ -649,6 +671,17 @@ document.addEventListener('change',async event=>{
    const input=event.target,old=state.installLocation;input.disabled=true;
    try{const response=await api('/api/preferences','POST',{install_location:input.value});state.installLocation=response.install_location;state.vst3Path=response.vst3_path;toast('Plugin destination saved');render()}
    catch(err){state.installLocation=old;input.value=old;toast(err.message,true)}
+   finally{input.disabled=false}
+ }
+ if(event.target.id==='update-notifications-input'){
+   const input=event.target,old=state.updateNotifications;input.disabled=true;
+   try{
+    const result=await api('/api/preferences','POST',{update_notifications:input.checked});
+    state.updateNotifications=!!result.update_notifications;
+    state.updateAttemptAt=0;state.updateNoticeKey='';
+    toast(state.updateNotifications?'Update notifications enabled':'Update notifications disabled');
+    if(state.updateNotifications)void maybeNotifyUpdates();
+   }catch(err){state.updateNotifications=old;input.checked=old;toast(err.message,true)}
    finally{input.disabled=false}
  }
  if(event.target.id==='show-welcome-input'){
