@@ -1412,6 +1412,10 @@ func launch(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 func main() {
+	if len(os.Args)==2 && os.Args[1]=="--startup-health" {
+		if err:=startupHealth();err!=nil{log.Print(err);os.Exit(1)}
+		return
+	}
 	headless := flag.Bool("headless", false, "Do not open a window; print localhost URL for testing")
 	flag.Parse()
 	unlock,err:=core.LockHubProfile(homeDir());if err!=nil{log.Fatal(err)};defer unlock()

@@ -77,6 +77,13 @@ jobs:
             $flags += " -X main.defaultServerURL=$env:SKELLY_PUBLIC_API_URL"
           }
           go build -trimpath -ldflags $flags -o ../dist/SkellyHub.exe .
+      - name: Qualify actual staged Windows GUI Hub startup health
+        working-directory: hub
+        shell: pwsh
+        run: |
+          $env:SKELL_HUB_HEALTH_EXE = (Resolve-Path ../dist/SkellyHub.exe).Path
+          go test -race -count=1 -v -run '^TestActualHubStartupProbe$' ./core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build independent staging helper (unprovisioned)
         working-directory: hub
         shell: pwsh
