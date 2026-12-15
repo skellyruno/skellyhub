@@ -7,6 +7,7 @@ import(
  "encoding/hex"
  "errors"
  "time"
+ "strings"
  "skellyhub/core"
 )
 
@@ -36,6 +37,6 @@ func verifyRollbackPermit(encoded string,key ed25519.PublicKey,product [16]byte,
 func checkInstallPolicy(prior Receipt,exists bool,m core.ReleaseManifest,permit string)error{
  if permit==""{return allowedUpgrade(prior.Version,prior.SHA,m.Version,hex.EncodeToString(m.Digest[:]))}
  if !exists{return errors.New("Rollback requires an existing managed installation")}
- key,err:=hex.DecodeString(rollbackOwnerPublicKey);if err!=nil||len(key)!=32||rollbackOwnerPublicKey==licenseTrustKeyHex||rollbackOwnerPublicKey==releaseTrustKeyHex{return errors.New("Independent rollback authority is not configured")}
+ key,err:=hex.DecodeString(rollbackOwnerPublicKey);if err!=nil||len(key)!=32||strings.EqualFold(rollbackOwnerPublicKey,licenseTrustKeyHex)||strings.EqualFold(rollbackOwnerPublicKey,releaseTrustKeyHex){return errors.New("Independent rollback authority is not configured")}
  return verifyRollbackPermit(permit,ed25519.PublicKey(key),m.Product,prior,m,time.Now())
 }

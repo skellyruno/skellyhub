@@ -11,6 +11,8 @@ import (
 const ReleaseHeaderSize = 71
 const MaxSignedPackageSize = 512 * 1024 * 1024
 const WindowsX64VST3 = 1
+const WindowsX64Application = 2
+const WindowsX64Hub = 3
 
 type ReleaseManifest struct {
 	KeyID    uint32
@@ -45,6 +47,12 @@ func releaseIdentifier(b []byte) bool {
 // VerifyReleaseManifest follows SkellCore SKREL1, with separately pinned
 // publisher keys. Do not source trusted keys from the release server.
 func VerifyReleaseManifest(raw []byte, keys map[uint32]ed25519.PublicKey) (ReleaseManifest, error) {
+ return VerifyReleaseManifestForPlatform(raw,keys,WindowsX64VST3)
+}
+
+// The expected package kind is supplied by trusted local product policy,
+// not read from the untrusted manifest. Existing plugin paths remain VST3-only.
+func VerifyReleaseManifestForPlatform(raw []byte, keys map[uint32]ed25519.PublicKey,expected byte) (ReleaseManifest,error) {
 	var m ReleaseManifest
 	bad := errors.New("invalid or untrusted release manifest")
 	if len(raw) < ReleaseHeaderSize+2+64 || len(raw) > ReleaseHeaderSize+64+128+64 || string(raw[:8]) != "SKREL1\x00\x00" {
@@ -53,7 +61,7 @@ func VerifyReleaseManifest(raw []byte, keys map[uint32]ed25519.PublicKey) (Relea
 	k := binary.BigEndian.Uint32(raw[8:12])
 	n := binary.BigEndian.Uint64(raw[60:68])
 	platform, vl, ol := raw[68], int(raw[69]), int(raw[70])
-	if k == 0 || n == 0 || n > MaxSignedPackageSize || platform != WindowsX64VST3 || vl < 1 || vl > 64 || ol < 1 || ol > 128 || len(raw) != ReleaseHeaderSize+vl+ol+64 {
+	if k == 0 || n == 0 || n > MaxSignedPackageSize || (expected!=WindowsX64VST3&&expected!=WindowsX64Application&&expected!=WindowsX64Hub) || platform != expected || vl < 1 || vl > 64 || ol < 1 || ol > 128 || len(raw) != ReleaseHeaderSize+vl+ol+64 {
 		return m, bad
 	}
 	v, o := raw[ReleaseHeaderSize:ReleaseHeaderSize+vl], raw[ReleaseHeaderSize+vl:len(raw)-64]
