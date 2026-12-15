@@ -45,6 +45,10 @@ func run(args []string)error{
   stages,e:=core.InterruptedApplicationStages(root);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(map[string]any{"interrupted_stages":stages,"active_version_changed":false})
  }
+ if len(args)==1&&args[0]=="recover-selection"{
+  s,e:=core.RecoverApplicationSelection(root,p);if e!=nil{return e}
+  return json.NewEncoder(os.Stdout).Encode(s)
+ }
  if len(args)!=4||args[0]!="stage"||args[3]!="--confirm-stage"{return errors.New("usage: SkellUpdate stage manifest.bin package.zip --confirm-stage")}
  raw,e:=readBounded(args[1],512);if e!=nil{return e}
  f,e:=os.Open(args[2]);if e!=nil{return e};defer f.Close()
