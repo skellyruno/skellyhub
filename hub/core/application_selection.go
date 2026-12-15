@@ -27,6 +27,7 @@ type ApplicationSelection struct {
  Pending *ApplicationRef `json:"pending,omitempty"`
  Failed *ApplicationRef `json:"failed,omitempty"`
  Failure *RecoveryFailure `json:"failure,omitempty"`
+ History []RecoveryEvent `json:"history,omitempty"`
 }
 type ApplicationHealth func(context.Context,StagedApplication) error
 type ApplicationAuthorization func(ReleaseManifest) error
@@ -79,6 +80,7 @@ func readSelection(root string)(ApplicationSelection,error){
   if r!=nil&&(!validAppRef(*r)||*r==s.Active){return s,errors.New("invalid application history")}
  }
  if s.Failure!=nil&&(s.Failed==nil||!validRecoveryFailure(*s.Failure)){return s,errors.New("invalid recovery diagnostics")}
+ if !validRecoveryHistory(s.History){return s,errors.New("invalid recovery history")}
  if s.Pending!=nil&&!newerApp(s.Pending.Version,s.Active.Version){return s,errors.New("invalid pending application")}
  return s,nil
 }
@@ -130,6 +132,7 @@ func recoverSelectionLocked(root string,policy ApplicationPolicy)(ApplicationSel
  if s.Pending!=nil{
   s.Failed=s.Pending;s.Pending=nil
   s.Failure=&RecoveryFailure{Reason:"activation_interrupted",At:time.Now().Unix()}
+  s.History=appendRecoveryEvent(s.History,RecoveryEvent{Active:s.Active,Candidate:*s.Failed,Outcome:s.Failure.Reason,At:s.Failure.At})
   if err=writeSelection(root,s);err!=nil{return s,err}
  }
  return s,nil
@@ -159,6 +162,7 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
   // never touch customer data or delete either signed version.
   s.Failed=&next;s.Pending=nil
   s.Failure=&RecoveryFailure{Reason:reason,At:time.Now().Unix()}
+  s.History=appendRecoveryEvent(s.History,RecoveryEvent{Active:s.Active,Candidate:next,Outcome:reason,At:s.Failure.At})
   if e:=writeSelection(root,s);e!=nil{return s,errors.Join(cause,e)}
   return s,cause
  }
@@ -168,7 +172,7 @@ func TryApplicationUpdate(ctx context.Context,root string,policy ApplicationPoli
  if _,_,err=verifyAppRef(root,policy,s.Active);err!=nil{return fail("baseline_integrity",err)}
  if err=ctx.Err();err!=nil{return fail("activation_cancelled",err)}
  old:=s.Active
- committed:=ApplicationSelection{Active:next,Previous:&old}
+ committed:=ApplicationSelection{Active:next,Previous:&old,History:appendRecoveryEvent(s.History,RecoveryEvent{Active:old,Candidate:next,Outcome:"activation_succeeded",At:time.Now().Unix()})}
  if err=writeSelection(root,committed);err!=nil{return fail("selection_commit_failed",err)}
  return committed,nil
 }

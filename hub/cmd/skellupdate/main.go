@@ -49,6 +49,10 @@ func run(args []string)error{
   report,e:=core.InspectApplicationRecovery(root,p);if e!=nil{return errors.New("Recovery report unavailable; managed selection requires review")}
   return json.NewEncoder(os.Stdout).Encode(report)
  }
+ if len(args)==2&&args[0]=="prepare-repair"&&args[1]=="--confirm-repair"{
+  result,e:=core.PrepareSelectedApplicationRepair(root,p);if e!=nil{return errors.New("Verified reconstruction unavailable; original selection preserved")}
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"reconstructed_not_activated","version":result.Version,"sha256":result.SHA})
+ }
  if len(args)==1&&args[0]=="recover-selection"{
   s,e:=core.RecoverApplicationSelection(root,p);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(s)
