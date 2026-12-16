@@ -4,6 +4,8 @@
 package main
 
 import (
+ "context"
+ "time"
  "crypto/ed25519"
  "encoding/hex"
  "encoding/json"
@@ -20,6 +22,8 @@ import (
 // Only authorized build configuration can enable staging. No command-line
 // trust key, product, entrypoint or destination overrides.
 var publisherKeyID, publisherPublicKey, productID, packageKind, entrypoint string
+// Empty by default; separate build-pinned native application release authority.
+var applicationReleaseOrigin, applicationStatusPublicKey string
 
 func policy() (core.ApplicationPolicy,error){
  var p core.ApplicationPolicy
@@ -57,7 +61,19 @@ func run(args []string)error{
   s,e:=core.RecoverApplicationSelection(root,p);if e!=nil{return e}
   return json.NewEncoder(os.Stdout).Encode(s)
  }
- if len(args)!=4||args[0]!="stage"||args[3]!="--confirm-stage"{return errors.New("usage: SkellUpdate stage manifest.bin package.zip --confirm-stage")}
+ if len(args)==2&&args[0]=="stage-latest"&&args[1]=="--confirm-stage"{
+  if p.Platform!=core.WindowsX64Hub{return errors.New("Hub application policy required")}
+  statusKey,e:=hex.DecodeString(applicationStatusPublicKey);if e!=nil||len(statusKey)!=ed25519.PublicKeySize{return errors.New("application status trust not provisioned")}
+  client,e:=core.NewApplicationReleaseClient(applicationReleaseOrigin,p.Product,p.Keys,statusKey,nil);if e!=nil{return e}
+  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute);defer cancel()
+  raw,e:=client.Latest(ctx);if e!=nil{return e}
+  if raw==nil{return errors.New("no authorized application release available")}
+  file,e:=client.DownloadVerified(ctx,raw);if e!=nil{return e};defer os.Remove(file.Name());defer file.Close()
+  result,e:=core.StageApplication(root,file,raw,p);if e!=nil{return e}
+  if e=client.Authorize(ctx,raw);e!=nil{return errors.New("application staged but current authorization unavailable; not activated")}
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"staged_not_activated","version":result.Version,"sha256":result.SHA,"directory":result.Directory})
+ }
+ if len(args)!=4||args[0]!="stage"||args[3]!="--confirm-stage"{return errors.New("usage: SkellUpdate stage manifest.bin package.zip --confirm-stage | stage-latest --confirm-stage")}
  raw,e:=readBounded(args[1],512);if e!=nil{return e}
  f,e:=os.Open(args[2]);if e!=nil{return e};defer f.Close()
  result,e:=core.StageApplication(root,f,raw,p);if e!=nil{return e}
