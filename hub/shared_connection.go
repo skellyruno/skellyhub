@@ -97,6 +97,7 @@ func(s *sharedConnection) statusLocked()map[string]any{
     if !time.Now().Before(s.sessionUntil){s.token="";s.sessionUntil=time.Time{}}
     _,nativeErr:=configuredNativePolicy()
     out:=map[string]any{"enabled":true,"signed_in":s.token!="","pending":s.request!="","origin":s.origin,"native_activation":nativeErr==nil}
+    _,freeErr:=configuredFreePolicy();out["free_delivery"]=freeErr==nil
     if s.request!=""{out["code"]=s.code;out["approval_url"]=s.origin+"/hub/approve#"+s.request}
     return out
 }
@@ -191,12 +192,26 @@ func(a *Hub) handleShared(w http.ResponseWriter,r *http.Request){
     if r.Method=="GET"{
         switch path{
         case "status":jsonResponse(w,200,s.status());return
+        case "free-catalog":
+            p,err:=configuredFreePolicy();if err!=nil{jsonError(w,409,err.Error());return}
+            items,err:=s.freeCatalog(r.Context(),p);if err!=nil{jsonError(w,409,err.Error());return}
+            result:=make([]map[string]any,0,len(items));for _,item:=range items{result=append(result,map[string]any{"slug":item.Slug,"name":item.Name,"version":item.Version})}
+            jsonResponse(w,200,map[string]any{"releases":result});return
         case "library":lib,err:=s.library(r.Context());if err!=nil{jsonError(w,409,err.Error());return};jsonResponse(w,200,lib);return
         }
     }
     if r.Method!="POST"{jsonError(w,405,"Method not allowed");return}
     // Serialize account changes and explicit activation against each other.
     if !a.authMu.TryLock(){jsonError(w,409,"Another account or plugin operation is in progress");return};defer a.authMu.Unlock()
+    if path=="free-install"{
+        var payload struct{Slug string `json:"slug"`;Version string `json:"version"`}
+        if err:=readBody(r,&payload);err!=nil||!isSlug(payload.Slug){jsonError(w,400,"Invalid free installation request");return}
+        if _,ok:=stableReleaseVersion(payload.Version);!ok{jsonError(w,400,"Invalid stable release version");return}
+        p,err:=configuredFreePolicy();if err!=nil||!hexValue(p.products[payload.Slug],16){jsonError(w,409,"Free delivery trust not configured for this product");return}
+        a.mu.Lock();a.pruneJobsLocked();if a.hasActiveInstallLocked(){a.mu.Unlock();jsonError(w,409,"Another plugin operation is running");return}
+        id:=randomHex(10);a.jobs[id]=&Job{ID:id,Slug:payload.Slug,State:"queued",Message:"Preparing signed free release",CreatedAt:time.Now().UTC().Format(time.RFC3339Nano)};a.mu.Unlock()
+        go a.runFreeInstall(id,payload.Slug,payload.Version);jsonResponse(w,202,map[string]string{"job_id":id});return
+    }
     if path=="install"||path=="rollback"{
         var payload struct{Slug string `json:"slug"`;Version string `json:"version"`;Permit string `json:"permit"`;Confirm bool `json:"confirm"`}
         if err:=readBody(r,&payload);err!=nil||!isSlug(payload.Slug){jsonError(w,400,"Invalid signed installation request");return}
