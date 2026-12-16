@@ -2,7 +2,7 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, updateNotifications:false, updateAttemptAt:0, updateNoticeKey:'', updateChecking:false, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, freeCatalog:null, freeCheckedAt:0, updateNotifications:false, updateAttemptAt:0, updateNoticeKey:'', updateChecking:false, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
   job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
@@ -244,7 +244,7 @@ function workspacePulse(){
  const installed=Object.keys(state.installed).length;
  return `<section class="workspace-pulse" aria-label="Workspace overview"><div class="pulse-title"><span class="pulse-glyph" aria-hidden="true">✳</span><span><strong>WORKSPACE STATUS</strong><small>${state.source==='live'?'Connected to releases':'Offline-first preview'}</small></span></div><div class="pulse-items"><div><small>LIBRARY</small><strong>${installed} installed</strong></div><div><small>RELEASES</small><strong>${state.source==='live'?ready+' available':'Not connected'}</strong></div><div><small>NEXT STEP</small><button class="pulse-link" data-action="${installed?'installed':'discover'}">${installed?'Manage library':'Explore catalog'} ↗</button></div></div></section>`;
 }
-function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${(state.sharedEnabled?sharedFresh():state.source==='live')?updateCount():'—'}</strong><small>${(state.sharedEnabled?sharedFresh():state.source==='live')?'Updates available':'Updates unverified'}</small></div></div></div>`}
+function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${(state.sharedEnabled?(sharedFresh()||freeFresh()):state.source==='live')?updateCount():'—'}</strong><small>${(state.sharedEnabled?(sharedFresh()||freeFresh()):state.source==='live')?'Updates available':'Updates unverified'}</small></div></div></div>`}
 function home(){
   const favorites=state.products.filter(p=>saved(p.slug)).slice(0,3);
   const featured=state.products.filter(p=>['skellytune-mini','skelly-deesser','skellymotion','checkmate'].includes(p.slug)).slice(0,4);
@@ -287,7 +287,7 @@ function discover(){
  const filters=[['all','All'],['available','Available now'],['plugins','Plugins'],['apps','Apps & tools'],['saved','Saved ♥'],['developing','In development']];
  return `<div class="view-content"><header class="page-header"><div><div class="eyebrow">THE COLLECTION</div><h1>Find your next sound.</h1><p>Browse the Skelly ecosystem. Save your favorites and come back when a release is ready.</p></div></header>${banner()}
  <div class="browse-panel"><div class="browse-search"><span aria-hidden="true">⌕</span><input id="search-input" type="search" aria-label="Search Skelly products" placeholder="Search plugins, apps, effects..." value="${escapeHTML(state.query)}" autocomplete="off"><kbd>/</kbd></div><div class="filter-row">${filters.map(([id,label])=>`<button class="filter-pill ${state.filter===id?'active':''}" data-filter="${id}" aria-pressed="${state.filter===id}">${label}</button>`).join('')}</div><div class="sort-row"><label for="sort-input">SORT BY</label><select id="sort-input" aria-label="Sort products"><option value="curated" ${state.sort==='curated'?'selected':''}>Featured order</option><option value="name" ${state.sort==='name'?'selected':''}>Name A–Z</option><option value="ready" ${state.sort==='ready'?'selected':''}>Available first</option></select></div></div>
- <div id="product-results">${productResults()}</div></div>`;
+ ${freeSection()}<div id="product-results">${productResults()}</div></div>`;
 }
 function activityPanel(){
  const entries=[...state.activity].sort((a,b)=>String(b.created_at||b.id).localeCompare(String(a.created_at||a.id))).slice(0,6);
@@ -305,11 +305,16 @@ function installedPage(){
 }
 
 async function refreshShared(){
+ try{state.sharedStatus=await api('/api/shared/status')}
+ catch(e){state.sharedStatus=null;state.sharedLibrary=null;state.sharedCheckedAt=0;state.freeCatalog=null;state.freeCheckedAt=0;toast(e.message,true);return}
  try{
-  state.sharedStatus=await api('/api/shared/status');
   state.sharedLibrary=state.sharedStatus.signed_in?await api('/api/shared/library'):null;
   state.sharedCheckedAt=state.sharedLibrary?Date.now():0;
  }catch(e){state.sharedLibrary=null;state.sharedCheckedAt=0;toast(e.message,true);}
+ try{
+  state.freeCatalog=state.sharedStatus.free_delivery?(await api('/api/shared/free-catalog')).releases:null;
+  state.freeCheckedAt=Array.isArray(state.freeCatalog)?Date.now():0;
+ }catch(e){state.freeCatalog=null;state.freeCheckedAt=0;}
 }
 async function sharedAction(action){
  try{
@@ -355,7 +360,26 @@ async function maybeNotifyUpdates(now=Date.now()){
  }finally{state.updateChecking=false}
 }
 function sharedFresh(){return !!state.sharedLibrary&&!!state.sharedStatus?.signed_in&&Date.now()>=state.sharedCheckedAt&&Date.now()-state.sharedCheckedAt<15*60*1000}
+function freeFresh(){return !!state.sharedStatus?.free_delivery&&Array.isArray(state.freeCatalog)&&Date.now()>=state.freeCheckedAt&&Date.now()-state.freeCheckedAt<15*60*1000}
+function freeUpdateInfo(slug){
+ if(!freeFresh())return null;
+ const versions=state.freeCatalog.filter(p=>p.slug===slug).map(p=>p.version);
+ const version=latestSharedRelease(versions);
+ if(!version)return null;
+ const local=state.installed[slug];
+ if(!local)return {kind:'install',label:'Install free '+version,version,free:true};
+ const cmp=compareStableVersions(version,local.version);
+ if(cmp===null||cmp<0)return {kind:'review',label:'Installed version requires review',version:'',free:true};
+ return {kind:cmp>0?'update':'current',label:cmp>0?'Update to '+version:'Up to date',version,free:true};
+}
+function freeSection(){
+ if(!state.sharedEnabled||!state.sharedStatus?.free_delivery)return '';
+ if(!freeFresh())return '<section class="surface settings-card"><h3>Free releases</h3><p>Check the signed catalog before installing.</p></section>';
+ const items=[...new Map(state.freeCatalog.map(p=>[p.slug,p])).values()];
+ return '<div class="section-head"><div><h2>Free releases</h2><p>No account or activation required. Close your DAW before installation.</p></div></div><section class="surface shared-products">'+(items.length?items.map(p=>'<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+escapeHTML(freeUpdateInfo(p.slug)?.label||'Release unavailable')+'</p></div><span class="card-type">FREE</span>'+sharedInstallButton(p.slug,true)+'</article>').join(''):'<p>No verified free releases available.</p>')+'</section>';
+}
 function sharedUpdateInfo(slug){
+ const free=freeUpdateInfo(slug);if(free)return free;
  const p=state.sharedLibrary?.products?.find(p=>p.slug===slug),local=state.installed[slug];
  if(!sharedFresh()||!p)return {kind:'unknown',label:'Update check unavailable',version:''};
  if(p.tier!=='paid'||!p.owned)return {kind:'unknown',label:p.tier==='free'?'Free delivery not configured':'Ownership required',version:''};
@@ -369,9 +393,9 @@ function sharedUpdateInfo(slug){
 }
 function sharedInstallButton(slug,allowInstall=false){
  const u=sharedUpdateInfo(slug);
- if(!state.sharedStatus?.native_activation||!(u.kind==='update'||allowInstall&&u.kind==='install'||allowInstall&&u.kind==='current'))return '';
+ if(!(u.free?state.sharedStatus?.free_delivery:state.sharedStatus?.native_activation)||!(u.kind==='update'||allowInstall&&u.kind==='install'||allowInstall&&u.kind==='current'))return '';
  const label=u.kind==='current'?'Reinstall '+u.version:u.label;
- return '<button class="action-button" data-action="shared-install" data-slug="'+escapeHTML(slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(label)+'</button>';
+ return '<button class="action-button" data-action="'+(u.free?'free-install':'shared-install')+'" data-slug="'+escapeHTML(slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(label)+'</button>';
 }
 function sharedLicensesPage(){
  const s=state.sharedStatus||{},lib=state.sharedLibrary;
@@ -678,7 +702,8 @@ async function onAction(action,slug){
     case 'shared-cancel':await sharedAction('cancel');return;
     case 'shared-logout':await sharedAction('logout');return;
     case 'shared-refresh':await refreshShared();render();return;
-    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const u=sharedUpdateInfo(slug);if(!state.sharedStatus?.native_activation||!['install','update','current'].includes(u.kind)){toast('Check the shared library before installing',true);return}const version=u.version;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'free-install':{if(busy()||state.sharedActivationBusy)return;const u=freeUpdateInfo(slug);if(!u||!['install','update','current'].includes(u.kind)){toast('Check the free catalog before installing',true);return}try{const started=await api('/api/shared/free-install','POST',{slug,version:u.version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed free installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const u=sharedUpdateInfo(slug);if(u.free||!state.sharedStatus?.native_activation||!['install','update','current'].includes(u.kind)){toast('Check the shared library before installing',true);return}const version=u.version;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
     case 'shared-activate':if(state.sharedActivationBusy||busy())return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;

@@ -366,6 +366,24 @@ def main():
         shared.set_viewport_size({'width':390,'height':844})
         assert shared.evaluate('document.documentElement.scrollWidth<=innerWidth')
         shared.screenshot(path=str(ROOT/'screenshot_shared_library_mobile_fixture.png'))
+        # Account-free catalog remains usable when no paid account exists.
+        shared.evaluate("""async () => {
+          state.sharedStatus={enabled:true,signed_in:false,pending:false,native_activation:false,free_delivery:true};
+          const prior=window.fetch;
+          window.fetch=async(path,opts={})=>{
+            if(path==='/api/shared/free-catalog')return {ok:true,status:200,json:async()=>({releases:[{slug:'free',name:'Synthetic free edition',version:'1.2.3'},{slug:'free',name:'Synthetic free edition',version:'1.10.0'}]})};
+            return prior(path,opts);
+          };
+          await refreshShared();setPage('discover');
+        }""")
+        assert shared.locator('[data-action=free-install]').count()==1
+        assert '1.10.0' in shared.locator('[data-action=free-install]').inner_text()
+        assert shared.locator('[data-action=shared-install]').count()==0
+        shared.screenshot(path=str(ROOT/'screenshot_free_delivery_mobile_fixture.png'))
+        shared.evaluate("state.installed.free={slug:'free',version:'2.0.0'};render()")
+        assert shared.locator('[data-action=free-install]').count()==0
+        shared.evaluate("delete state.installed.free;state.freeCheckedAt=0;render()")
+        assert shared.locator('[data-action=free-install]').count()==0
         assert not shared_errors,shared_errors
         browser.close()
     print('UI SMOKE PASS: catalog, search, preferences, 85% scale, first-run welcome, offline bypass, persistent option, login flow, recovery notice, mobile')

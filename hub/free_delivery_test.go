@@ -14,6 +14,7 @@ import(
  "os"
  "path/filepath"
  "testing"
+ "sync/atomic"
  "time"
 )
 func TestFreeSignedDeliveryWithoutAccount(t *testing.T){
@@ -29,23 +30,24 @@ func TestFreeSignedDeliveryWithoutAccount(t *testing.T){
  raw=append(raw,[]byte("1.2.3fixture")...);raw=append(raw,ed25519.Sign(priv,raw)...)
  id:=hex.EncodeToString(m.Product[:]);manifest:=base64.StdEncoding.EncodeToString(raw)
  listing:=freeListing{"free","Free",id,"1.2.3",manifest,int64(len(data))}
- mode:="ok"
+ var mode atomic.Value;mode.Store("ok")
  server:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  current:=mode.Load().(string)
   if r.Header.Get("Authorization")!=""||r.Header.Get("Cookie")!=""{t.Error("credentials leaked to free endpoint");http.Error(w,"denied",400);return}
   switch r.URL.Path{
   case "/hub/v1/free/catalog":
    item:=listing
-   if mode=="wrong-id"{item.ProductID="11111111111111111111111111111111"}
-   if mode=="bad-manifest"{item.Manifest="AAAA"}
-   items:=[]freeListing{item};if mode=="duplicate"{items=append(items,item)}
+   if current=="wrong-id"{item.ProductID="11111111111111111111111111111111"}
+   if current=="bad-manifest"{item.Manifest="AAAA"}
+   items:=[]freeListing{item};if current=="duplicate"{items=append(items,item)}
    w.Header().Set("Content-Type","application/json");json.NewEncoder(w).Encode(map[string]any{"schema":"skelly-free-releases-v1","releases":items})
   case "/hub/v1/free/download":
    var body map[string]string
    if json.NewDecoder(r.Body).Decode(&body)!=nil||len(body)!=1||body["manifest"]!=manifest{t.Error("incorrect free download request");http.Error(w,"denied",400);return}
-   if mode=="withdrawn"{http.Error(w,"denied",404);return}
-   if mode=="redirect"{http.Redirect(w,r,"/unexpected",302);return}
+   if current=="withdrawn"{http.Error(w,"denied",404);return}
+   if current=="redirect"{http.Redirect(w,r,"/unexpected",302);return}
    w.Header().Set("Content-Type","application/octet-stream")
-   if mode=="tamper"{bad:=append([]byte(nil),data...);bad[0]^=1;w.Write(bad)}else{w.Write(data)}
+   if current=="tamper"{bad:=append([]byte(nil),data...);bad[0]^=1;w.Write(bad)}else{w.Write(data)}
   default:t.Error("unexpected endpoint");http.NotFound(w,r)
   }
  }));defer server.Close()
@@ -55,10 +57,10 @@ func TestFreeSignedDeliveryWithoutAccount(t *testing.T){
  policy:=freePolicy{map[string]string{"free":id},map[uint32]ed25519.PublicKey{7:pub}}
  ctx:=context.Background()
  for _,bad:=range []string{"wrong-id","bad-manifest","duplicate","withdrawn","redirect","tamper"}{
-  mode=bad
+  mode.Store(bad)
   if f,_,e:=conn.downloadFree(ctx,"free","1.2.3",work,policy);e==nil{f.Close();t.Fatalf("accepted %s",bad)}
  }
- mode="ok"
+ mode.Store("ok")
  if f,_,e:=conn.downloadFree(ctx,"paid","1.2.3",work,policy);e==nil{f.Close();t.Fatal("unpinned paid product")}
  f,manifestOut,e:=conn.downloadFree(ctx,"free","1.2.3",work,policy);if e!=nil{t.Fatal(e)};defer f.Close();defer os.Remove(f.Name())
  h:=&Hub{root:work,cfg:Settings{Installed:map[string]Receipt{},InstallLocation:"user"}}
