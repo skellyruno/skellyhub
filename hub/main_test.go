@@ -189,9 +189,11 @@ func TestUninstallHandlerRollsBackReceiptWhenSettingsCannotBeSaved(t *testing.T)
 		h.requestGuard(host)(w, req)
 		return w
 	}
-	// A directory at settings.tmp makes the receipt write fail, independent of
-	// running tests with elevated/root privileges.
-	blocker := filepath.Join(h.root, "settings.tmp")
+	// Block the actual replacement destination, not an obsolete temporary
+	// filename. Preserve the original settings so the retry tests persistence.
+	blocker := filepath.Join(h.root, "settings.json")
+	backup := blocker + ".test-backup"
+	if err := os.Rename(blocker, backup); err != nil { t.Fatal(err) }
 	if err := os.Mkdir(blocker, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +209,7 @@ func TestUninstallHandlerRollsBackReceiptWhenSettingsCannotBeSaved(t *testing.T)
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Rename(backup, blocker); err != nil { t.Fatal(err) }
 	if w := post("/api/uninstall"); w.Code != 200 {
 		t.Fatalf("uninstall failed: %d: %s", w.Code, w.Body)
 	}
@@ -294,5 +297,26 @@ func TestDiagnosticsShowOnlySanitizedRuntimeHealth(t *testing.T) {
 	}
 	if output.Missing != 1 || output.Count != 1 || output.Goroutines <= 0 || output.Uptime < 0 || output.Installed[0].Status != "not_found" {
 		t.Fatalf("health missing required data: %+v", output)
+	}
+}
+
+func TestAccountMutationsRejectedWhileInstallOwnsIdentity(t *testing.T) {
+	t.Setenv("SKELLY_HUB_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("APPDATA", filepath.Join(t.TempDir(), "appdata"))
+	h, err := newHub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.authMu.Lock()
+	defer h.authMu.Unlock()
+	for _, path := range []string{"/api/settings", "/api/auth/login", "/api/auth/logout", "/api/activate", "/api/deactivate"} {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:7542"+path, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Skelly-Hub-Token", h.sessionKey)
+		w := httptest.NewRecorder()
+		h.requestGuard("127.0.0.1:7542")(w, req)
+		if w.Code != http.StatusConflict {
+			t.Fatalf("%s returned %d", path, w.Code)
+		}
 	}
 }

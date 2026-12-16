@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 )
@@ -26,4 +27,11 @@ func ValidateAPIURL(raw string) (string, error) {
 		}
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+// A provider redirect is not an approved change of API origin. Reject rather
+// than risk forwarding credentials, accepting a downgraded transport or
+// silently following a redirect to a different package.
+func RejectRedirect(req *http.Request, via []*http.Request) error {
+	return errors.New("server redirects are not allowed; configure the final API origin")
 }

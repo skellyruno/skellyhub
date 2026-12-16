@@ -22,22 +22,38 @@ func VerifyPackageSHA(filePath, expected string) error {
 		return err
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err = io.Copy(h, io.LimitReader(f, MaxPackageSize+1)); err != nil {
-		return err
-	}
+	_, err = verifyPackage(f, expected)
+	return err
+}
+
+// The archive digest and ZIP reader must refer to the same opened file.
+func verifyPackage(f *os.File, expected string) (int64, error) {
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if st.Size() > MaxPackageSize {
-		return errors.New("package too large")
+	if !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > MaxPackageSize {
+		return 0, errors.New("invalid package size or type")
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.NewSectionReader(f, 0, st.Size()))
+	if err != nil {
+		return 0, err
 	}
 	actual := hex.EncodeToString(h.Sum(nil))
-	if len(expected) != 64 || !strings.EqualFold(actual, expected) {
-		return fmt.Errorf("SHA-256 mismatch: expected %s, got %s", expected, actual)
+	if n != st.Size() || len(expected) != 64 || !strings.EqualFold(actual, expected) {
+		return 0, errors.New("package SHA-256 or size mismatch")
 	}
-	return nil
+	return n, nil
+}
+
+// InspectVerifiedOpened verifies the signed digest before using the same
+// descriptor to determine the exact bundle name. No path is reopened.
+func InspectVerifiedOpened(f *os.File, expectedSHA string)(string,error){
+ if f==nil{return "",errors.New("Missing verified archive")}
+ size,err:=verifyPackage(f,expectedSHA);if err!=nil{return "",err}
+ zr,err:=zip.NewReader(f,size);if err!=nil{return "",err}
+ return inspectEntries(zr)
 }
 
 // InspectZip checks traversal, symlinks, decompressed size and exactly one VST3 bundle.
@@ -47,7 +63,16 @@ func InspectZip(filePath string) (*zip.ReadCloser, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	bad := func(e error) (*zip.ReadCloser, string, error) { zr.Close(); return nil, "", e }
+	root, err := inspectEntries(&zr.Reader)
+	if err != nil {
+		zr.Close()
+		return nil, "", err
+	}
+	return zr, root, nil
+}
+
+func inspectEntries(zr *zip.Reader) (string, error) {
+	bad := func(e error) (string, error) { return "", e }
 	if len(zr.File) == 0 || len(zr.File) > MaxEntries {
 		return bad(errors.New("invalid number of ZIP entries"))
 	}
@@ -123,7 +148,7 @@ func InspectZip(filePath string) (*zip.ReadCloser, string, error) {
 		}
 	}
 
-	return zr, root, nil
+	return root, nil
 }
 
 // Reject names that Windows silently aliases (trailing dots/spaces, reserved DOS
@@ -138,12 +163,12 @@ func invalidWindowsFilename(part string) bool {
 			return true
 		}
 	}
-	stem := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
+	stem := strings.ToUpper(strings.TrimRight(strings.SplitN(part, ".", 2)[0], " "))
 	switch stem {
 	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	if len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9' {
+	if (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && len([]rune(stem)) == 4 && strings.ContainsRune("123456789¹²³", []rune(stem)[3]) {
 		return true
 	}
 	return false
@@ -159,17 +184,53 @@ func InstallVST3(zipPath, expectedSHA, targetDir string) (string, error) {
 // receipt/license bookkeeping succeeds. If commit fails, the bundle is rolled
 // back, preventing unmanaged upgrades after a settings write error.
 func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(path string) error) (string, error) {
-	if err := VerifyPackageSHA(zipPath, expectedSHA); err != nil {
-		return "", err
-	}
-	zr, root, err := InspectZip(zipPath)
+	return InstallVST3ForBundle(zipPath, expectedSHA, targetDir, "", commit)
+}
+
+// expectedBundle binds the earlier collision/receipt check to the verified ZIP.
+func InstallVST3ForBundle(zipPath, expectedSHA, targetDir, expectedBundle string, commit func(path string) error) (string, error) {
+	f, err := os.Open(zipPath)
 	if err != nil {
 		return "", err
 	}
-	defer zr.Close()
+	defer f.Close()
+	return InstallVST3Opened(f, expectedSHA, targetDir, expectedBundle, true, commit)
+}
+
+// InstallVST3Opened consumes the original verified download descriptor. The
+// caller owns the handle. New installs refuse replacing an unmanaged bundle.
+func InstallVST3Opened(f *os.File, expectedSHA, targetDir, expectedBundle string, replaceExisting bool, commit func(path string) error) (string,error) {
+	return installOpened(f,expectedSHA,targetDir,expectedBundle,replaceExisting,nil,commit)
+}
+
+// Journaled lane is used by the signed installer, with the prior receipt SHA.
+func InstallVST3OpenedJournaled(f *os.File, expectedSHA,targetDir,expectedBundle,priorSHA string, replaceExisting bool,commit func(string)error)(string,error){
+ if commit==nil||replaceExisting!=(priorSHA!=""){return "",errors.New("Journaled install requires receipt identity")}
+ j:=installIntent{expectedBundle,strings.ToLower(priorSHA),strings.ToLower(expectedSHA)}
+ return installOpened(f,expectedSHA,targetDir,expectedBundle,replaceExisting,&j,commit)
+}
+func installOpened(f *os.File, expectedSHA,targetDir,expectedBundle string, replaceExisting bool,journal *installIntent,commit func(string)error)(string,error){
+	if f==nil {return "", errors.New("Missing verified archive")}
+	size, err := verifyPackage(f, expectedSHA)
+	if err != nil {
+		return "", err
+	}
+	zr, err := zip.NewReader(f, size)
+	if err != nil {
+		return "", err
+	}
+	root, err := inspectEntries(zr)
+	if err != nil {
+		return "", err
+	}
+	if expectedBundle != "" && filepath.Base(filepath.FromSlash(root)) != expectedBundle {
+		return "", errors.New("verified bundle differs from checked install target")
+	}
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return "", err
 	}
+	unlock,err:=lockDirectory(targetDir,".skelly-install.lock");if err!=nil{return "",err};defer unlock()
+	if err=requireCleanInstallRoot(targetDir);err!=nil{return "",err}
 	stage, err := os.MkdirTemp(targetDir, ".skelly-staging-")
 	if err != nil {
 		return "", err
@@ -182,9 +243,9 @@ func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(p
 	}()
 	rootParts := strings.Split(root, "/")
 	pluginName := rootParts[len(rootParts)-1]
-	stagePlugin := filepath.Join(stage, pluginName)
+	stagePlugin := filepath.Join(stage, "incoming", pluginName)
 	for _, z := range zr.File {
-		if !strings.HasPrefix(z.Name, root) {
+		if z.Name != root && !strings.HasPrefix(z.Name, root+"/") {
 			continue
 		} // verified parent wrapper folder
 		rel := strings.TrimPrefix(z.Name, root)
@@ -200,7 +261,7 @@ func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(p
 			continue
 		}
 		if rel == "" { // .vst3 can be a single file rather than directory
-			if err := os.MkdirAll(stage, 0755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(stagePlugin), 0755); err != nil {
 				return "", err
 			}
 		} else {
@@ -217,7 +278,8 @@ func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(p
 			src.Close()
 			return "", err
 		}
-		_, cpErr := io.Copy(out, io.LimitReader(src, MaxPackageSize+1))
+		copied, cpErr := io.Copy(out, io.LimitReader(src, int64(z.UncompressedSize64)+1))
+		if cpErr==nil&&journal!=nil{cpErr=out.Sync()}
 		closeErr := out.Close()
 		src.Close()
 		if cpErr != nil {
@@ -226,10 +288,21 @@ func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(p
 		if closeErr != nil {
 			return "", closeErr
 		}
+		if copied != int64(z.UncompressedSize64) {
+			return "", errors.New("ZIP entry length mismatch")
+		}
+	}
+	if _, err := verifyPackage(f, expectedSHA); err != nil {
+		return "", err
 	}
 	finalPath := filepath.Join(targetDir, pluginName)
-	previous := filepath.Join(stage, "previous.vst3")
+	previous := filepath.Join(stage, "backup", pluginName)
+	if err := os.MkdirAll(filepath.Dir(previous), 0700); err != nil {
+		return "", err
+	}
+	if journal!=nil {if err=recordInstallIntent(stage,*journal);err!=nil{return "",err}}
 	if _, err := os.Lstat(finalPath); err == nil {
+		if !replaceExisting {return "",errors.New("Existing unmanaged VST3 bundle refused")}
 		if err := os.Rename(finalPath, previous); err != nil {
 			return "", fmt.Errorf("cannot replace plugin (close the DAW first): %w", err)
 		}
@@ -249,7 +322,11 @@ func InstallVST3WithCommit(zipPath, expectedSHA, targetDir string, commit func(p
 		if err := commit(finalPath); err != nil {
 			// Staging is on the same volume as the destination so the moves
 			// can restore an existing bundle without a partial copy.
-			failedBundle := filepath.Join(stage, "failed.vst3")
+			failedBundle := filepath.Join(stage, "rejected", pluginName)
+			if mkdirErr := os.MkdirAll(filepath.Dir(failedBundle), 0700); mkdirErr != nil {
+				keepStage = true
+				return "", fmt.Errorf("recording install failed: %v; recovery backup at %s: %w", err, previous, mkdirErr)
+			}
 			if moveErr := os.Rename(finalPath, failedBundle); moveErr != nil {
 				keepStage = true
 				return "", fmt.Errorf("recording install failed: %v; CRITICAL: cannot remove new bundle: %v; old backup (if present) at %s", err, moveErr, previous)
@@ -290,6 +367,8 @@ func UninstallVST3WithCommit(targetDir, installedPath string, commit func() erro
 	if _, err := os.Lstat(installedPath); err != nil {
 		return fmt.Errorf("cannot uninstall a missing or inaccessible plugin; installation record retained: %w", err)
 	}
+	unlock,err:=lockDirectory(targetDir,".skelly-install.lock");if err!=nil{return err};defer unlock()
+	if err=requireCleanInstallRoot(targetDir);err!=nil{return err}
 	stage, err := os.MkdirTemp(targetDir, ".skelly-removing-")
 	if err != nil {
 		return err

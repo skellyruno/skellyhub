@@ -32,7 +32,9 @@ import (
 //go:embed ui/*
 var assetFS embed.FS
 
-const HubVersion = "0.12.0"
+// Release builds may pin the exact version using a trusted linker setting.
+// The normal development artifact remains explicitly marked as development.
+var HubVersion = "0.12.4-dev"
 
 // Embedded via `go build -ldflags "-X main.defaultServerURL=https://YOUR_DOMAIN"`.
 // Empty in the developer preview; only HTTPS remote URLs are accepted.
@@ -43,6 +45,7 @@ type Release struct {
 	SHA         string `json:"sha256"`
 	Size        int64  `json:"size_bytes"`
 	PublishedAt int64  `json:"published_at"`
+	Manifest    string `json:"signed_manifest,omitempty"`
 }
 type Product struct {
 	Slug         string   `json:"slug"`
@@ -77,6 +80,7 @@ type Settings struct {
 	UIScale         int                `json:"ui_scale"`
 	WelcomeSeen     bool               `json:"welcome_seen"`
 	ShowWelcome     bool               `json:"show_welcome"`
+	UpdateNotifications bool           `json:"update_notifications"`
 	InstallLocation string             `json:"install_location"` // system (FL Studio) or user (developer preview)
 }
 type Job struct {
@@ -91,8 +95,10 @@ type Job struct {
 	CreatedAt string    `json:"created_at"`
 }
 type Hub struct {
+	shared *sharedConnection
 	mu              sync.Mutex
 	cfg             Settings
+	settingsExtra   settingsExtensions
 	jobs            map[string]*Job
 	root            string
 	sessionKey      string
@@ -105,6 +111,7 @@ type Hub struct {
 	quit            chan struct{}
 	closeOnce       sync.Once
 	installMu       sync.Mutex
+	authMu          sync.Mutex
 	startupWarning  string
 	startedAt       time.Time
 	uninstalling    bool
@@ -132,7 +139,12 @@ func newHub() (*Hub, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	a := &Hub{root: root, jobs: map[string]*Job{}, client: &http.Client{Timeout: 15 * time.Minute}, metadataClient: &http.Client{Timeout: 12 * time.Second}, sessionKey: randomHex(32), lastPing: time.Now(), quit: make(chan struct{}), startedAt: time.Now()}
+	a := &Hub{root: root, jobs: map[string]*Job{}, client: &http.Client{Timeout: 15 * time.Minute, CheckRedirect: core.RejectRedirect}, metadataClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: core.RejectRedirect}, sessionKey: randomHex(32), lastPing: time.Now(), quit: make(chan struct{}), startedAt: time.Now()}
+	if sharedAccountOrigin != "" {
+		var err error
+		a.shared, err = newSharedConnection(sharedAccountOrigin, nil)
+		if err != nil { return nil, err }
+	}
 	b, err := os.ReadFile(filepath.Join(root, "settings.json"))
 	if err == nil {
 		if err := json.Unmarshal(b, &a.cfg); err != nil {
@@ -144,6 +156,8 @@ func newHub() (*Hub, error) {
 			}
 			a.cfg = Settings{}
 			a.startupWarning = "Previous settings could not be read. A recovery copy was saved in the Skelly Hub data folder. Please review your connection and installed plugins."
+		} else {
+			a.settingsExtra=readSettingsExtensions(b,a.cfg)
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -188,26 +202,32 @@ func newHub() (*Hub, error) {
 		a.cfg.APIURL = ""
 		a.cfg.ProtectedToken = ""
 	}
+	a.recoverInterrupted()
 	a.mu.Lock()
 	err = a.saveLocked()
 	a.mu.Unlock()
 	return a, err
 }
 func (a *Hub) saveLocked() error {
-	b, err := json.MarshalIndent(a.cfg, "", "  ")
+	b, err := encodeSettings(a.cfg,a.settingsExtra)
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(a.root, "settings.tmp")
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(a.root, "settings.json"))
+	f,err:=os.CreateTemp(a.root,"settings-*.tmp");if err!=nil{return err}
+	tmp:=f.Name();defer os.Remove(tmp)
+	if _,err=f.Write(b);err==nil{err=f.Sync()}
+	closeErr:=f.Close();if err!=nil{return err};if closeErr!=nil{return closeErr}
+	if err=os.Rename(tmp,filepath.Join(a.root,"settings.json"));err!=nil{return err}
+	a.settingsExtra=readSettingsExtensions(b,a.cfg)
+	return nil
 }
 func (a *Hub) token() string {
 	a.mu.Lock()
 	encoded := a.cfg.ProtectedToken
 	a.mu.Unlock()
+	return decodeProtectedToken(encoded)
+}
+func decodeProtectedToken(encoded string) string {
 	if encoded == "" {
 		return ""
 	}
@@ -223,7 +243,9 @@ func (a *Hub) token() string {
 }
 func (a *Hub) apiURL() string { a.mu.Lock(); defer a.mu.Unlock(); return a.cfg.APIURL }
 func (a *Hub) remote(ctx context.Context, method, path string, body interface{}, requireAuth bool, output interface{}) error {
-	root := a.apiURL()
+	a.mu.Lock()
+	root, encoded := a.cfg.APIURL, a.cfg.ProtectedToken
+	a.mu.Unlock()
 	if root == "" {
 		return errors.New("Configure your Skelly Hub server URL in Settings first")
 	}
@@ -244,7 +266,7 @@ func (a *Hub) remote(ctx context.Context, method, path string, body interface{},
 	}
 	req.Header.Set("Accept", "application/json")
 	if requireAuth {
-		token := a.token()
+		token := decodeProtectedToken(encoded)
 		if token == "" {
 			return errors.New("Sign in to your Skelly account first")
 		}
@@ -255,11 +277,14 @@ func (a *Hub) remote(ctx context.Context, method, path string, body interface{},
 		return fmt.Errorf("Could not reach license server: %w", err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024+1))
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode >= 400 {
+	if len(b) > 5*1024*1024 {
+		return errors.New("Server response exceeded size limit")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr struct {
 			Detail interface{} `json:"detail"`
 		}
@@ -320,9 +345,13 @@ func (a *Hub) requestGuard(host string) http.HandlerFunc {
 	}
 }
 func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/shared/") { a.handleShared(w,r); return }
+	if a.shared != nil && legacyBlocked(r.URL.Path) { jsonError(w,409,"Legacy account and install routes are disabled in shared mode"); return }
 	switch {
+	case r.URL.Path == "/api/recovery/report" && r.Method == "POST":
+		a.handleRecoveryReport(w,r)
 	case r.URL.Path == "/api/boot" && r.Method == "GET":
-		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion})
+		jsonResponse(w, 200, map[string]interface{}{"csrf": a.sessionKey, "version": HubVersion, "release_trust": releaseTrustStatus(), "shared_enabled": a.shared != nil})
 	case r.URL.Path == "/api/ping" && r.Method == "POST":
 		a.mu.Lock()
 		a.lastPing = time.Now()
@@ -340,8 +369,9 @@ func (a *Hub) route(w http.ResponseWriter, r *http.Request) {
 		a.closeOnce.Do(func() { close(a.quit) })
 	case r.URL.Path == "/api/state" && r.Method == "GET":
 		a.mu.Lock()
-		settings := map[string]interface{}{"api_url": a.cfg.APIURL, "email": a.cfg.Email, "connected": a.cfg.APIURL != "", "signed_in": a.cfg.ProtectedToken != "", "device": a.cfg.DeviceID[:8], "installed": a.cfg.Installed, "favorites": a.cfg.Favorites, "hub_version": HubVersion, "vst3_path": preferredVST3Dir(a.cfg.InstallLocation), "install_location": a.cfg.InstallLocation, "vst3_system_path": systemVST3Dir(), "vst3_user_path": userVST3Dir(), "low_power": a.cfg.LowPower, "ui_scale": a.cfg.UIScale, "welcome_seen": a.cfg.WelcomeSeen, "show_welcome": a.cfg.ShowWelcome, "startup_warning": a.startupWarning}
+		settings := map[string]interface{}{"api_url": a.cfg.APIURL, "email": a.cfg.Email, "connected": a.cfg.APIURL != "", "signed_in": a.cfg.ProtectedToken != "", "device": a.cfg.DeviceID[:8], "installed": a.cfg.Installed, "favorites": a.cfg.Favorites, "hub_version": HubVersion, "vst3_path": preferredVST3Dir(a.cfg.InstallLocation), "install_location": a.cfg.InstallLocation, "vst3_system_path": systemVST3Dir(), "vst3_user_path": userVST3Dir(), "low_power": a.cfg.LowPower, "ui_scale": a.cfg.UIScale, "welcome_seen": a.cfg.WelcomeSeen, "show_welcome": a.cfg.ShowWelcome, "update_notifications": a.cfg.UpdateNotifications, "startup_warning": a.startupWarning}
 		a.mu.Unlock()
+		if a.shared != nil { settings["api_url"] = a.shared.origin; settings["email"] = ""; settings["signed_in"] = false; settings["connected"] = false }
 		jsonResponse(w, 200, settings)
 	case r.URL.Path == "/api/favorites" && r.Method == "POST":
 		a.handleFavorites(w, r)
@@ -454,6 +484,7 @@ func (a *Hub) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	runtime.ReadMemStats(&mem)
 	jsonResponse(w, 200, map[string]interface{}{
 		"hub_version":       HubVersion,
+		"release_trust":     releaseTrustStatus(),
 		"platform":          runtime.GOOS + "/" + runtime.GOARCH,
 		"server_configured": configured,
 		"signed_in":         signedIn,
@@ -511,6 +542,7 @@ func (a *Hub) handleFavorites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Hub) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	if a.shared != nil { b,err:=assetFS.ReadFile("ui/catalog.json"); if err!=nil{jsonError(w,500,"Fallback catalog missing");return};var offline Catalog;if json.Unmarshal(b,&offline)!=nil{jsonError(w,500,"Fallback catalog invalid");return};jsonResponse(w,200,map[string]interface{}{"source":"offline","reason":"Shared ownership is available in Licenses; legacy delivery disabled.","products":offline.Products});return }
 	root := a.apiURL()
 	a.mu.Lock()
 	if r.URL.Query().Get("fresh") != "1" && root != "" && root == a.catalogServer && time.Since(a.catalogCachedAt) < 45*time.Second && len(a.catalogCache) > 0 {
@@ -589,13 +621,14 @@ func (a *Hub) handlePreferences(w http.ResponseWriter, r *http.Request) {
 		UIScale         *int    `json:"ui_scale"`
 		WelcomeSeen     *bool   `json:"welcome_seen"`
 		ShowWelcome     *bool   `json:"show_welcome"`
+		UpdateNotifications *bool `json:"update_notifications"`
 		InstallLocation *string `json:"install_location"`
 	}
 	if err := readBody(r, &body); err != nil {
 		jsonError(w, 400, err.Error())
 		return
 	}
-	if body.LowPower == nil && body.UIScale == nil && body.WelcomeSeen == nil && body.ShowWelcome == nil && body.InstallLocation == nil {
+	if body.LowPower == nil && body.UIScale == nil && body.WelcomeSeen == nil && body.ShowWelcome == nil && body.InstallLocation == nil && body.UpdateNotifications == nil {
 		jsonError(w, 400, "No display preference supplied")
 		return
 	}
@@ -629,17 +662,18 @@ func (a *Hub) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	if body.ShowWelcome != nil {
 		a.cfg.ShowWelcome = *body.ShowWelcome
 	}
+	if body.UpdateNotifications != nil { a.cfg.UpdateNotifications = *body.UpdateNotifications }
 	err := a.saveLocked()
 	if err != nil {
 		a.cfg = original
 	}
-	power, scale, seen, show, location := a.cfg.LowPower, a.cfg.UIScale, a.cfg.WelcomeSeen, a.cfg.ShowWelcome, a.cfg.InstallLocation
+	power, scale, seen, show, location, updates := a.cfg.LowPower, a.cfg.UIScale, a.cfg.WelcomeSeen, a.cfg.ShowWelcome, a.cfg.InstallLocation, a.cfg.UpdateNotifications
 	a.mu.Unlock()
 	if err != nil {
 		jsonError(w, 500, "Could not save display preferences")
 		return
 	}
-	jsonResponse(w, 200, map[string]interface{}{"low_power": power, "ui_scale": scale, "welcome_seen": seen, "show_welcome": show, "install_location": location, "vst3_path": preferredVST3Dir(location)})
+	jsonResponse(w, 200, map[string]interface{}{"low_power": power, "ui_scale": scale, "welcome_seen": seen, "show_welcome": show, "update_notifications": updates, "install_location": location, "vst3_path": preferredVST3Dir(location)})
 }
 func (a *Hub) handleOpenVST3Folder(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
@@ -667,6 +701,11 @@ func (a *Hub) handleOpenVST3Folder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
 	var body struct {
 		APIURL string `json:"api_url"`
 	}
@@ -681,6 +720,11 @@ func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	previous := a.cfg
+	if validated != a.cfg.APIURL && a.hasActiveInstallLocked() {
+		a.mu.Unlock()
+		jsonError(w, http.StatusConflict, "Finish the plugin operation before changing servers.")
+		return
+	}
 	if validated != a.cfg.APIURL {
 		a.cfg.Email = ""
 		a.cfg.ProtectedToken = ""
@@ -700,6 +744,12 @@ func (a *Hub) handleSettings(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]string{"api_url": validated})
 }
 func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation string) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	originalURL := a.apiURL()
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -734,9 +784,18 @@ func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation strin
 			return
 		}
 		a.mu.Lock()
+		if a.cfg.APIURL != originalURL || a.hasActiveInstallLocked() {
+			a.mu.Unlock()
+			jsonError(w, http.StatusConflict, "Server or installation state changed; sign in again.")
+			return
+		}
+		previous := a.cfg
 		a.cfg.ProtectedToken = base64.StdEncoding.EncodeToString(enc)
 		a.cfg.Email = result.Email
 		err = a.saveLocked()
+		if err != nil {
+			a.cfg = previous
+		}
 		a.mu.Unlock()
 		if err != nil {
 			jsonError(w, 500, err.Error())
@@ -748,11 +807,27 @@ func (a *Hub) handleAuth(w http.ResponseWriter, r *http.Request, operation strin
 	}
 }
 func (a *Hub) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation before signing out.")
+		return
+	}
 	_ = a.remote(r.Context(), "POST", "/v1/auth/logout", nil, true, nil)
 	a.mu.Lock()
+	previous := a.cfg
 	a.cfg.ProtectedToken = ""
 	a.cfg.Email = ""
 	err := a.saveLocked()
+	if err != nil {
+		a.cfg = previous
+	}
 	a.mu.Unlock()
 	if err != nil {
 		jsonError(w, 500, err.Error())
@@ -844,6 +919,18 @@ func (a *Hub) writeLicense(slug, license string) error {
 	return os.Rename(tmp, dst)
 }
 func (a *Hub) handleActivate(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation first.")
+		return
+	}
 	var body struct {
 		Slug string `json:"slug"`
 	}
@@ -867,6 +954,18 @@ func (a *Hub) handleActivate(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]string{"message": "License activated for this device", "license_file": "%APPDATA%\\Skelly\\Licenses\\" + body.Slug + ".license"})
 }
 func (a *Hub) handleDeactivate(w http.ResponseWriter, r *http.Request) {
+	if !a.authMu.TryLock() {
+		jsonError(w, http.StatusConflict, "Another account or plugin operation is in progress.")
+		return
+	}
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	busy := a.hasActiveInstallLocked()
+	a.mu.Unlock()
+	if busy {
+		jsonError(w, http.StatusConflict, "Finish the plugin operation first.")
+		return
+	}
 	var body struct {
 		Slug string `json:"slug"`
 	}
@@ -972,6 +1071,8 @@ func (a *Hub) runInstall(id, slug string) {
 func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 	a.installMu.Lock()
 	defer a.installMu.Unlock()
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
 	var catalog Catalog
 	if err := a.remote(ctx, "GET", "/v1/catalog", nil, false, &catalog); err != nil {
 		return err
@@ -998,6 +1099,9 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 	}
 	if p.Release.Size <= 0 || p.Release.Size > core.MaxPackageSize || len(p.Release.SHA) != 64 {
 		return errors.New("Invalid release metadata")
+	}
+	if err := verifyTrustedRelease(slug, *p.Release); err != nil {
+		return err
 	}
 	var license string
 	if p.Tier == "paid" {
@@ -1093,7 +1197,7 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 		pathRoot = previousRoot
 	}
 	// Inspect the archive tree here for collision checks. InstallVST3 checks the
-	// published SHA exactly once before extraction (avoids a second full read).
+	// verified archive before extraction and again before committing the bundle.
 	zipReader, root, err := core.InspectZip(tmp.Name())
 	if err != nil {
 		return err
@@ -1130,7 +1234,7 @@ func (a *Hub) performInstall(ctx context.Context, id, slug string) error {
 
 	// Keep the former VST3 bundle until the settings receipt is durably saved.
 	// If saving fails, the installer restores the previous plugin automatically.
-	_, err = core.InstallVST3WithCommit(tmp.Name(), p.Release.SHA, pathRoot, func(target string) error {
+	_, err = core.InstallVST3ForBundle(tmp.Name(), p.Release.SHA, pathRoot, filepath.Base(upcoming), func(target string) error {
 		receipt := Receipt{Slug: slug, Version: p.Release.Version, Path: target, InstalledAt: time.Now().UTC().Format(time.RFC3339), SHA: p.Release.SHA}
 		a.mu.Lock()
 		oldReceipt, hadReceipt := a.cfg.Installed[slug]
@@ -1317,8 +1421,15 @@ func launch(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 func main() {
+	if len(os.Args)>1 && os.Args[1]=="--startup-health" {
+        // Never fall through into customer-mode startup on malformed probe arguments.
+        if len(os.Args)!=3 {log.Print("Expected exact package version for startup health");os.Exit(core.StartupVersionMismatchExit)}
+        if err:=startupHealth(os.Args[2]);err!=nil{log.Print(err);if errors.Is(err,core.ErrStartupVersionMismatch){os.Exit(core.StartupVersionMismatchExit)};os.Exit(core.StartupHealthFailedExit)}
+        return
+    }
 	headless := flag.Bool("headless", false, "Do not open a window; print localhost URL for testing")
 	flag.Parse()
+	unlock,err:=core.LockHubProfile(homeDir());if err!=nil{log.Fatal(err)};defer unlock()
 	a, err := newHub()
 	if err != nil {
 		log.Fatal(err)

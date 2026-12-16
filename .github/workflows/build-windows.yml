@@ -3,10 +3,16 @@ name: Skelly Hub — Windows EXE and Setup
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: skellyhub-windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-and-build:
@@ -14,7 +20,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout project
-        uses: actions/checkout@v4
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -38,9 +46,22 @@ jobs:
           go-version-file: hub/go.mod
       - name: Test package installer
         working-directory: hub
-        run: go test ./...
+        run: |
+          go test -race -count=1 -json ./... | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'skell-race.jsonl')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise Windows account, trial, download and install flow
         run: python tests/integration_smoke.py
+      - name: Exercise actual Go Hub in Chromium without mock API
+        run: python tests/runtime_ui_smoke.py
+      - name: Preserve actual embedded-interface browser captures
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SkellyHub-UI-Inspection
+          path: screenshot_*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Create output directory
         shell: pwsh
         run: New-Item -ItemType Directory -Force dist | Out-Null
@@ -50,7 +71,7 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
-          SKELLY_PUBLIC_API_URL: ${{ vars.SKELLY_PUBLIC_API_URL }}
+          SKELLY_PUBLIC_API_URL: ${{ github.event_name == 'workflow_dispatch' && vars.SKELLY_PUBLIC_API_URL || '' }}
         shell: pwsh
         run: |
           $flags = '-s -w -H=windowsgui'
@@ -58,6 +79,43 @@ jobs:
             $flags += " -X main.defaultServerURL=$env:SKELLY_PUBLIC_API_URL"
           }
           go build -trimpath -ldflags $flags -o ../dist/SkellyHub.exe .
+      - name: Qualify actual staged Windows GUI Hub startup health
+        working-directory: hub
+        shell: pwsh
+        run: |
+          # Separate local-only fixture. Never upload it or relabel the normal development artifact.
+          $fixture = Join-Path $env:RUNNER_TEMP 'SkellyHub-health-fixture.exe'
+          $env:SKELL_HUB_HEALTH_VERSION = '0.12.4'
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.HubVersion=$env:SKELL_HUB_HEALTH_VERSION" -o $fixture .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:SKELL_HUB_HEALTH_EXE = $fixture
+          go test -race -count=1 -json -run '^TestActualHubStartupProbe$' ./core | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'skell-actual-hub.jsonl')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Enforce explicit reliability regression evidence
+        shell: pwsh
+        run: |
+          python tests/test_reliability_evidence.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/reliability_evidence.py --race (Join-Path $env:RUNNER_TEMP 'skell-race.jsonl') --actual-hub (Join-Path $env:RUNNER_TEMP 'skell-actual-hub.jsonl') --run $env:GITHUB_RUN_ID --attempt $env:GITHUB_RUN_ATTEMPT --expected-checkout $env:GITHUB_SHA --out (Join-Path $env:RUNNER_TEMP 'skell-reliability.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve minimized reliability evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Skell-Reliability-Evidence
+          path: ${{ runner.temp }}/skell-reliability.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build independent staging helper (unprovisioned)
+        working-directory: hub
+        shell: pwsh
+        run: |
+          go build -trimpath -o ../dist/SkellUpdate.exe ./cmd/skellupdate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ../dist/SkellUpdate.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ../dist/SkellUpdate.exe inspect-interrupted
+          if ($LASTEXITCODE -eq 0) { throw 'Unprovisioned helper unexpectedly enabled' }
+          exit 0
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -75,5 +133,6 @@ jobs:
           path: |
             dist/SkellyHub.exe
             dist/SkellyHubSetup.exe
+            dist/SkellUpdate.exe
           if-no-files-found: error
           retention-days: 30

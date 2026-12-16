@@ -214,3 +214,52 @@ func TestRejectWindowsReservedAndAliasedZIPPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedBundleNameMustMatchCollisionCheck(t *testing.T) {
+	z, h := mkzip(t, map[string]string{"Real.vst3": "fixture"})
+	target := t.TempDir()
+	if _, err := InstallVST3ForBundle(z, h, target, "Other.vst3", nil); err == nil {
+		t.Fatal("accepted different checked bundle")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("modified destination: %v %v", entries, err)
+	}
+	if _, err := InstallVST3ForBundle(z, h, target, "Real.vst3", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRejectDOSDeviceAliases(t *testing.T) {
+	for _, name := range []string{"COM¹.txt", "LPT².vst3", "CON .txt", "AUX .txt"} {
+		z, h := mkzip(t, map[string]string{"Plugin.vst3/Contents/" + name: "fixture"})
+		if _, err := InstallVST3(z, h, t.TempDir()); err == nil {
+			t.Fatalf("accepted device alias %s", name)
+		}
+	}
+}
+
+func TestBackupNamesDoNotCollideWithPluginNames(t *testing.T) {
+	for _, name := range []string{"previous.vst3", "failed.vst3"} {
+		dir := t.TempDir()
+		z, h := mkzip(t, map[string]string{name: "old"})
+		dest, err := InstallVST3(z, h, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, h = mkzip(t, map[string]string{name: "new"})
+		if _, err = InstallVST3WithCommit(z, h, dir, func(string) error { return os.ErrPermission }); err == nil {
+			t.Fatal("expected rollback")
+		}
+		b, err := os.ReadFile(dest)
+		if err != nil || string(b) != "old" {
+			t.Fatalf("failed to preserve old bundle %s: %q %v", name, b, err)
+		}
+		if _, err = InstallVST3(z, h, dir); err != nil {
+			t.Fatal(err)
+		}
+		b, err = os.ReadFile(dest)
+		if err != nil || string(b) != "new" {
+			t.Fatalf("failed update %s: %q %v", name, b, err)
+		}
+	}
+}

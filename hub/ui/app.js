@@ -2,9 +2,9 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const state = {
-  csrf:'', products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
+  csrf:'', sharedActivationBusy:false, sharedEnabled:false, sharedStatus:null, sharedLibrary:null, sharedCheckedAt:0, freeCatalog:null, freeCheckedAt:0, updateNotifications:false, updateAttemptAt:0, updateNoticeKey:'', updateChecking:false, products:[], installed:{}, favorites:[], account:null, email:'', apiURL:'',
   signedIn:false, source:'offline', reason:'', page:'home', filter:'all', query:'', sort:'curated',
-  job:null, pollTimer:null, pollingErrors:0, version:'0.12.0', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
+  job:null, pollTimer:null, pollingErrors:0, version:'—', releaseTrust:'unknown', artworks:{}, lowPower:false, uiScale:85, vst3Path:'', installLocation:'system', activity:[], refreshing:false, welcomeSeen:false, showWelcome:false, welcomeMode:'intro', welcomeReturnPage:'home', startupWarning:''
 };
 const descriptions = {
   'skellytune-mini':'Pitch correction designed around musical transitions and expressive vocals.',
@@ -84,11 +84,12 @@ function welcomeAction(action){
  if(action==='continue'){enterHub(state.welcomeReturnPage);return}
  if(action==='settings'){enterHub('settings');return}
  if(action==='back'){openWelcome('intro');return}
+ if(state.sharedEnabled&&(action==='signin'||action==='register')){enterHub('licenses');return}
  if(action==='signin'&&state.signedIn){enterHub('licenses');return}
  if(action==='signin'||action==='register'){openWelcome(action==='signin'?'login':'register')}
 }
 let heartbeat=null;
-function sendHeartbeat(){api('/api/ping','POST',{}).catch(()=>{});}
+function sendHeartbeat(){api('/api/ping','POST',{}).catch(()=>{});void maybeNotifyUpdates();}
 function startHeartbeat(){
   if(heartbeat)clearInterval(heartbeat);
   heartbeat=setInterval(sendHeartbeat,60000);
@@ -98,8 +99,8 @@ function startHeartbeat(){
   });
 }
 const saved = slug => state.favorites.includes(slug);
-const updated = p => state.source==='live' && !!(state.installed[p.slug] && p.release && state.installed[p.slug].version!==p.release.version);
-const updateCount = () => state.products.filter(updated).length;
+const updated = p => state.sharedEnabled?sharedUpdateInfo(p.slug).kind==='update':state.source==='live' && !!(state.installed[p.slug] && p.release && compareStableVersions(p.release.version,state.installed[p.slug].version)===1);
+const updateCount = () => state.sharedEnabled?Object.keys(state.installed).filter(slug=>sharedUpdateInfo(slug).kind==='update').length:state.products.filter(updated).length;
 const available = p => state.source==='live' && !!p.release && p.kind==='plugin' && p.tier!=='unconfigured';
 const busy = () => state.job && ['queued','running'].includes(state.job.state);
 const formatDate = d => d ? new Date(d * 1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : 'Not published';
@@ -148,6 +149,9 @@ function toast(text,isError=false){
 async function boot(){
   try{
     const info=await api('/api/boot');state.csrf=info.csrf;state.version=info.version||state.version;
+    state.sharedEnabled=info.shared_enabled===true;
+    state.releaseTrust=['pinned','legacy-development','invalid'].includes(info.release_trust)?info.release_trust:'unknown';
+    $('.welcome-build').textContent='HUB / '+state.version;$('.footer-muted').textContent='· HUB BUILD '+state.version;
     // Show the welcome as soon as local preferences load, before remote catalog checks.
     const local=await api('/api/state');
     state.welcomeSeen=!!local.welcome_seen;state.showWelcome=!!local.show_welcome;
@@ -173,17 +177,18 @@ async function refresh(silent=false,snapshot=null){
   const refreshBtn=$('#refresh-btn');if(refreshBtn){refreshBtn.classList.add('is-loading');refreshBtn.disabled=true;refreshBtn.setAttribute('aria-busy','true')}
   try{
     const [device,store,activity]=await Promise.all([snapshot?Promise.resolve(snapshot):api('/api/state'),api('/api/catalog'+(silent?'':'?fresh=1')),api('/api/activity').catch(()=>({jobs:[]}))]);
-    state.installed=device.installed||{};state.favorites=Array.isArray(device.favorites)?device.favorites:[];
+    state.installed=device.installed||{};state.updateNotifications=!!device.update_notifications;state.favorites=Array.isArray(device.favorites)?device.favorites:[];
     state.lowPower=!!device.low_power;state.uiScale=device.ui_scale===100?100:85;state.showWelcome=!!device.show_welcome;state.welcomeSeen=state.welcomeSeen||!!device.welcome_seen;state.vst3Path=device.vst3_path||'';state.installLocation=device.install_location||'system';setPowerMode();applyUIScale();
     state.activity=Array.isArray(activity.jobs)?activity.jobs:[];
     const activeJob=state.activity.find(j=>j.state==='running'||j.state==='queued');
     if(activeJob && (!state.job || !busy())){state.job=activeJob;startInstallPolling()}
     state.apiURL=device.api_url||'';state.email=device.email||'';state.signedIn=!!device.signed_in;
     state.products=store.products||[];state.source=store.source||'offline';state.reason=store.reason||'';
-    if(state.signedIn&&state.source==='live'){
+    if(state.sharedEnabled){await refreshShared();state.account=null;state.signedIn=false;state.email='';}
+    else if(state.signedIn&&state.source==='live'){
       try{state.account=await api('/api/account')}catch(err){state.account=null;if(!silent)toast('License status unavailable: '+err.message,true)}
     }else state.account=null;
-    render();if(welcomeVisible() && state.welcomeMode==='intro')renderWelcome();if(!silent)toast(state.source==='live'?'Catalog checked — up to date':'Showing the preview catalog');
+    render();if(welcomeVisible() && state.welcomeMode==='intro')renderWelcome();if(!silent)toast(state.sharedEnabled?(sharedFresh()?'Shared release library checked':'Shared update check unavailable'):state.source==='live'?'Catalog checked':'Showing the preview catalog');
   }catch(err){toast('Could not refresh: '+err.message,true);render()}
   finally{state.refreshing=false;if(refreshBtn){refreshBtn.classList.remove('is-loading');refreshBtn.disabled=false;refreshBtn.removeAttribute('aria-busy')}}
 }
@@ -201,6 +206,7 @@ function status(p){
   return {name:'In development',class:'muted'};
 }
 function actionFor(p){
+ if(state.sharedEnabled)return {label:'View shared account',action:'shared-account',disabled:false};
   const local=state.installed[p.slug];
   if(p.kind!=='plugin')return {label:'Delivery not available',action:'',disabled:true};
   if(!available(p))return {label:'Not released yet',action:'',disabled:true};
@@ -238,7 +244,7 @@ function workspacePulse(){
  const installed=Object.keys(state.installed).length;
  return `<section class="workspace-pulse" aria-label="Workspace overview"><div class="pulse-title"><span class="pulse-glyph" aria-hidden="true">✳</span><span><strong>WORKSPACE STATUS</strong><small>${state.source==='live'?'Connected to releases':'Offline-first preview'}</small></span></div><div class="pulse-items"><div><small>LIBRARY</small><strong>${installed} installed</strong></div><div><small>RELEASES</small><strong>${state.source==='live'?ready+' available':'Not connected'}</strong></div><div><small>NEXT STEP</small><button class="pulse-link" data-action="${installed?'installed':'discover'}">${installed?'Manage library':'Explore catalog'} ↗</button></div></div></section>`;
 }
-function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${state.source==='live'?updateCount():'—'}</strong><small>${state.source==='live'?'Updates available':'Updates unverified'}</small></div></div></div>`}
+function miniStats(){return `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.products.length}</strong><small>In the universe</small></div></div><div class="stat"><span class="stat-icon">⬡</span><div><strong>${Object.keys(state.installed).length}</strong><small>Installed here</small></div></div><div class="stat"><span class="stat-icon">✦</span><div><strong>${state.favorites.length}</strong><small>Saved for later</small></div></div><div class="stat"><span class="stat-icon">↻</span><div><strong>${(state.sharedEnabled?(sharedFresh()||freeFresh()):state.source==='live')?updateCount():'—'}</strong><small>${(state.sharedEnabled?(sharedFresh()||freeFresh()):state.source==='live')?'Updates available':'Updates unverified'}</small></div></div></div>`}
 function home(){
   const favorites=state.products.filter(p=>saved(p.slug)).slice(0,3);
   const featured=state.products.filter(p=>['skellytune-mini','skelly-deesser','skellymotion','checkmate'].includes(p.slug)).slice(0,4);
@@ -281,7 +287,7 @@ function discover(){
  const filters=[['all','All'],['available','Available now'],['plugins','Plugins'],['apps','Apps & tools'],['saved','Saved ♥'],['developing','In development']];
  return `<div class="view-content"><header class="page-header"><div><div class="eyebrow">THE COLLECTION</div><h1>Find your next sound.</h1><p>Browse the Skelly ecosystem. Save your favorites and come back when a release is ready.</p></div></header>${banner()}
  <div class="browse-panel"><div class="browse-search"><span aria-hidden="true">⌕</span><input id="search-input" type="search" aria-label="Search Skelly products" placeholder="Search plugins, apps, effects..." value="${escapeHTML(state.query)}" autocomplete="off"><kbd>/</kbd></div><div class="filter-row">${filters.map(([id,label])=>`<button class="filter-pill ${state.filter===id?'active':''}" data-filter="${id}" aria-pressed="${state.filter===id}">${label}</button>`).join('')}</div><div class="sort-row"><label for="sort-input">SORT BY</label><select id="sort-input" aria-label="Sort products"><option value="curated" ${state.sort==='curated'?'selected':''}>Featured order</option><option value="name" ${state.sort==='name'?'selected':''}>Name A–Z</option><option value="ready" ${state.sort==='ready'?'selected':''}>Available first</option></select></div></div>
- <div id="product-results">${productResults()}</div></div>`;
+ ${freeSection()}<div id="product-results">${productResults()}</div></div>`;
 }
 function activityPanel(){
  const entries=[...state.activity].sort((a,b)=>String(b.created_at||b.id).localeCompare(String(a.created_at||a.id))).slice(0,6);
@@ -292,12 +298,133 @@ function installedPage(){
   const entries=Object.values(state.installed),live=state.source==='live';
   return `<div class="view-content"><header class="page-header row-header"><div><div class="eyebrow">YOUR LOCAL LIBRARY</div><h1>My plugins.</h1><p>Installed VST3 bundles managed by Skelly Hub on this Windows account.</p></div><button class="outline-button" data-action="refresh">↻ Check for updates</button></header>${banner()}
   ${entries.length?`<div class="detail-list">${entries.map(i=>{
-   const p=product(i.slug),upd=p&&updated(p),repo=p?safeRepo(p.repo):'';
-   return `<article class="detail-card"><div class="detail-info">${circle(p||{slug:i.slug,kind:'plugin'})}<div><h3>${escapeHTML(p?.name||i.slug)}</h3><span class="release-status ${upd?'update':'installed'}"><i></i>${upd?'Update available':live?'Installed · no newer catalog version':'Installed · update check unavailable'}</span><p>Version ${escapeHTML(i.version)} · ${escapeHTML(i.installed_at||'install date unknown')}</p><p class="pathline">${escapeHTML(i.path||'Managed install path unavailable')}</p></div></div><div class="detail-actions">${upd?`<button class="action-button" data-action="install" data-slug="${escapeHTML(i.slug)}">Update to ${escapeHTML(p.release.version)}</button>`:''}<button class="outline-button" data-action="uninstall" data-slug="${escapeHTML(i.slug)}">Uninstall</button>${repo?`<a class="more-button" href="${escapeHTML(repo)}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">↗</a>`:''}</div></article>`;
+   const p=product(i.slug),shared=state.sharedLibrary?.products?.find(p=>p.slug===i.slug),u=state.sharedEnabled?sharedUpdateInfo(i.slug):null,upd=u?u.kind==='update':p&&updated(p),repo=p?safeRepo(p.repo):'';
+   return `<article class="detail-card"><div class="detail-info">${circle(p||{slug:i.slug,kind:'plugin'})}<div><h3>${escapeHTML(shared?.name||p?.name||i.slug)}</h3><span class="release-status ${upd?'update':'installed'}"><i></i>${u?escapeHTML(u.label):upd?'Update available':live?'Installed · no newer catalog version':'Installed · update check unavailable'}</span><p>Version ${escapeHTML(i.version)} · ${escapeHTML(i.installed_at||'install date unknown')}</p><p class="pathline">${escapeHTML(i.path||'Managed install path unavailable')}</p></div></div><div class="detail-actions">${u?sharedInstallButton(i.slug):upd?`<button class="action-button" data-action="install" data-slug="${escapeHTML(i.slug)}">Update to ${escapeHTML(p.release.version)}</button>`:''}<button class="outline-button" data-action="uninstall" data-slug="${escapeHTML(i.slug)}">Uninstall</button>${repo?`<a class="more-button" href="${escapeHTML(repo)}" target="_blank" rel="noopener noreferrer" aria-label="Open repository">↗</a>`:''}</div></article>`;
   }).join('')}</div>`:`<div class="empty-state roomy"><span class="empty-icon">⬡</span><h3>Your collection starts here.</h3><p>When verified Skelly VST3 builds are published, you can install and manage them in one place. Your current catalog is ${live?'connected':'in preview mode'}.</p><button class="action-button" data-action="discover">Discover Skelly software ↗</button></div>`}
   ${activityPanel()}<p class="muted-note">Close your DAW before updating or uninstalling. You may need to rescan plugins in FL Studio or restart another host to see changes.</p></div>`;
 }
+
+async function refreshShared(){
+ try{state.sharedStatus=await api('/api/shared/status')}
+ catch(e){state.sharedStatus=null;state.sharedLibrary=null;state.sharedCheckedAt=0;state.freeCatalog=null;state.freeCheckedAt=0;toast(e.message,true);return}
+ try{
+  state.sharedLibrary=state.sharedStatus.signed_in?await api('/api/shared/library'):null;
+  state.sharedCheckedAt=state.sharedLibrary?Date.now():0;
+ }catch(e){state.sharedLibrary=null;state.sharedCheckedAt=0;toast(e.message,true);}
+ try{
+  state.freeCatalog=state.sharedStatus.free_delivery?(await api('/api/shared/free-catalog')).releases:null;
+  state.freeCheckedAt=Array.isArray(state.freeCatalog)?Date.now():0;
+ }catch(e){state.freeCatalog=null;state.freeCheckedAt=0;}
+}
+async function sharedAction(action){
+ try{
+  state.sharedStatus=await api('/api/shared/'+action,'POST',{});
+  state.sharedLibrary=null;state.sharedCheckedAt=0;
+  if(state.sharedStatus.signed_in){state.sharedLibrary=await api('/api/shared/library');state.sharedCheckedAt=Date.now();}
+  render();
+ }catch(e){toast(e.message,true);await refreshShared();render();}
+}
+// Compare canonical stable versions numerically. Legacy/prerelease versions
+// require review instead of assuming an available release is an upgrade.
+function stableParts(v){
+ if(typeof v!=='string'||!/^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/.test(v))return null;
+ const n=v.split('.').map(Number);return n.every(x=>x<=4294967295)?n:null;
+}
+function compareStableVersions(a,b){
+ const x=stableParts(a),y=stableParts(b);if(!x||!y)return null;
+ for(let i=0;i<3;i++){if(x[i]>y[i])return 1;if(x[i]<y[i])return -1}return 0;
+}
+function latestSharedRelease(versions){
+ if(!Array.isArray(versions)||!versions.length||versions.length>32||versions.some(v=>!stableParts(v)))return '';
+ return versions.reduce((a,b)=>compareStableVersions(a,b)===1?a:b);
+}
+// Opt-in checks while the Hub is visible, signed in and idle. This is
+// discovery only; the signed installer remains a separate explicit action.
+async function maybeNotifyUpdates(now=Date.now()){
+ if(!state.updateNotifications||!state.sharedEnabled||!state.sharedStatus?.signed_in||document.hidden||busy()||state.refreshing||state.sharedActivationBusy||state.updateChecking)return;
+ if(now<state.updateAttemptAt||now-state.updateAttemptAt<15*60*1000)return;
+ state.updateAttemptAt=now;state.updateChecking=true;
+ // Do not compete with account changes or silently apply stale responses.
+ const oldStatus=state.sharedStatus;
+ try{
+  const lib=await api('/api/shared/library');
+  if(!state.updateNotifications||state.sharedStatus!==oldStatus||!state.sharedStatus?.signed_in)return;
+  state.sharedLibrary=lib;state.sharedCheckedAt=Date.now();
+  const pending=Object.keys(state.installed).sort().map(slug=>({slug,...sharedUpdateInfo(slug)})).filter(x=>x.kind==='update');
+  const key=pending.map(x=>x.slug+':'+x.version).join('|');
+  if(key&&key!==state.updateNoticeKey)toast(pending.length+' verified release listing'+(pending.length===1?' has':'s have')+' an update. Open My plugins to review.');
+  state.updateNoticeKey=key;
+  if(['home','installed','licenses'].includes(state.page)&&!document.hidden)render();
+ }catch{
+  if(state.sharedStatus===oldStatus){state.sharedLibrary=null;state.sharedCheckedAt=0;if(['home','installed','licenses'].includes(state.page)&&!document.hidden)render();}
+ }finally{state.updateChecking=false}
+}
+function sharedFresh(){return !!state.sharedLibrary&&!!state.sharedStatus?.signed_in&&Date.now()>=state.sharedCheckedAt&&Date.now()-state.sharedCheckedAt<15*60*1000}
+function freeFresh(){return !!state.sharedStatus?.free_delivery&&Array.isArray(state.freeCatalog)&&Date.now()>=state.freeCheckedAt&&Date.now()-state.freeCheckedAt<15*60*1000}
+function freeUpdateInfo(slug){
+ if(!freeFresh())return null;
+ const versions=state.freeCatalog.filter(p=>p.slug===slug).map(p=>p.version);
+ const version=latestSharedRelease(versions);
+ if(!version)return null;
+ const local=state.installed[slug];
+ if(!local)return {kind:'install',label:'Install free '+version,version,free:true};
+ const cmp=compareStableVersions(version,local.version);
+ if(cmp===null||cmp<0)return {kind:'review',label:'Installed version requires review',version:'',free:true};
+ return {kind:cmp>0?'update':'current',label:cmp>0?'Update to '+version:'Up to date',version,free:true};
+}
+function freeSection(){
+ if(!state.sharedEnabled||!state.sharedStatus?.free_delivery)return '';
+ if(!freeFresh())return '<section class="surface settings-card"><h3>Free releases</h3><p>Check the signed catalog before installing.</p></section>';
+ const items=[...new Map(state.freeCatalog.map(p=>[p.slug,p])).values()];
+ return '<div class="section-head"><div><h2>Free releases</h2><p>No account or activation required. Close your DAW before installation.</p></div></div><section class="surface shared-products">'+(items.length?items.map(p=>'<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+escapeHTML(freeUpdateInfo(p.slug)?.label||'Release unavailable')+'</p></div><span class="card-type">FREE</span>'+sharedInstallButton(p.slug,true)+'</article>').join(''):'<p>No verified free releases available.</p>')+'</section>';
+}
+function sharedUpdateInfo(slug){
+ const free=freeUpdateInfo(slug);if(free)return free;
+ const p=state.sharedLibrary?.products?.find(p=>p.slug===slug),local=state.installed[slug];
+ if(!sharedFresh()||!p)return {kind:'unknown',label:'Update check unavailable',version:''};
+ if(p.tier!=='paid'||!p.owned)return {kind:'unknown',label:p.tier==='free'?'Free delivery not configured':'Ownership required',version:''};
+ const version=latestSharedRelease(p.release_versions);
+ if(!version)return {kind:'unavailable',label:'No eligible release available',version:''};
+ if(!local)return {kind:'install',label:'Install '+version,version};
+ const cmp=compareStableVersions(version,local.version);
+ if(cmp===null)return {kind:'review',label:'Installed version requires review',version:''};
+ if(cmp<0)return {kind:'ahead',label:'Installed version is newer than available release',version:''};
+ return {kind:cmp>0?'update':'current',label:cmp>0?'Update to '+version:'Up to date',version};
+}
+function sharedInstallButton(slug,allowInstall=false){
+ const u=sharedUpdateInfo(slug);
+ if(!(u.free?state.sharedStatus?.free_delivery:state.sharedStatus?.native_activation)||!(u.kind==='update'||allowInstall&&u.kind==='install'||allowInstall&&u.kind==='current'))return '';
+ const label=u.kind==='current'?'Reinstall '+u.version:u.label;
+ return '<button class="action-button" data-action="'+(u.free?'free-install':'shared-install')+'" data-slug="'+escapeHTML(slug)+'" '+(busy()||state.sharedActivationBusy?'disabled':'')+'>'+escapeHTML(label)+'</button>';
+}
+function sharedLicensesPage(){
+ const s=state.sharedStatus||{},lib=state.sharedLibrary;
+ const money=v=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((v||0)/100);
+ let html='<div class="view-content"><header class="page-header"><div class="eyebrow">SHARED SKELLY ACCOUNT</div><h1>One account. All Skelly.</h1><p>Secure browser passkeys, your product library and referral rewards.</p></header>';
+ html+='<section class="surface settings-card"><h3>'+ (s.signed_in?'Connected to Skell License':'Connect your account')+'</h3>';
+ if(s.pending){
+   html+='<p>Compare the code in your browser with this code. Only approve a sign-in you initiated.</p><div class="shared-code">'+escapeHTML(s.code||'')+'</div>';
+   const target=s.approval_url||'';
+   if(/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/hub\/approve#[a-f0-9]{64}$/.test(target))html+='<a class="action-button full" href="'+escapeHTML(target)+'" target="_blank" rel="noopener noreferrer">Open secure passkey approval ↗</a>';
+   html+='<button class="action-button full" data-action="shared-complete">I approved · finish connecting</button><button class="modal-switch" data-action="shared-cancel">Cancel request</button>';
+ }else if(s.signed_in){
+   html+='<p>Shared session is held in memory by the native Hub, not in this web page. Existing offline licenses remain unchanged.</p><button class="action-button full" data-action="shared-refresh">Check for updates</button><button class="modal-switch" data-action="shared-logout">Sign out</button>';
+ }else{
+   html+='<p>Use an existing registered Skelly passkey. No password or browser session is transferred to the Hub.</p><button class="action-button full" data-action="shared-begin">Connect with passkey →</button>';
+ }
+ html+='<p class="hint">Development integration: signed installation requires pinned Windows trust and a qualified release. New-account enrollment and payment checkout are not enabled here.</p></section>';
+ if(lib){
+  html+='<div class="license-layout"><section class="surface"><div class="eyebrow">ACCOUNT</div><h3>'+(lib.founder?'Founder':'Customer')+'</h3><p>'+ (lib.founder?'Complimentary entitlements are read from the same ownership ledger.':'Ownership is retrieved from the shared Store ledger.')+'</p></section><section class="surface"><div class="eyebrow">BRING A FRIEND</div><h3>'+money(lib.available_credit_cents)+'</h3><p>'+money(lib.pending_credit_cents)+' pending · '+money(lib.reserved_credit_cents)+' reserved</p><p>Referral code: <code class="shared-referral">'+escapeHTML(lib.referral_code||'')+'</code></p></section></div>';
+  html+='<div class="section-head"><div><h2>My product library</h2><p>Shared ownership and eligible versions. Close your DAW before installing or updating.</p></div></div><section class="surface shared-products">';
+  for(const p of lib.products||[]){const u=sharedUpdateInfo(p.slug);html+='<article><div><h3>'+escapeHTML(p.name)+'</h3><p>'+ (p.tier==='free'?'Free · no license required':p.owned?'Owned · '+p.devices.length+' / '+p.device_limit+' devices':money(p.price_cents)+' · not owned')+'</p>'+ (state.installed[p.slug]?'<p class="shared-update-label">'+escapeHTML(u.label)+'</p>':'')+'</div><span class="card-type">'+(p.tier==='free'?'FREE':p.owned?'OWNED':'STORE')+'</span>'+ (s.native_activation&&p.owned&&p.tier==='paid'?'<button class="action-button" data-action="shared-activate" data-slug="'+escapeHTML(p.slug)+'" '+(state.sharedActivationBusy?'disabled':'')+'>Activate this PC</button>':'')+sharedInstallButton(p.slug,true)+'</article>';}
+  if(!lib.products?.length)html+='<p>No products configured in this shared catalog.</p>';
+  html+='</section>';
+ }
+ return html+'</div>';
+}
+
 function licensesPage(){
+ if(state.sharedEnabled)return sharedLicensesPage();
  const records=state.account?.entitlements?Object.entries(state.account.entitlements).filter(([,x])=>x.plan!=='none'):[];
  return `<div class="view-content"><header class="page-header"><div class="eyebrow">YOUR SKELLY ACCOUNT</div><h1>Licenses, made simple.</h1><p>Keep track of trials, purchases and the devices linked to your products.</p></header>${banner()}
  <div class="license-layout"><section class="surface"><div class="surface-icon">◇</div><h3>${state.signedIn?'Your account':'One account, every Skelly product.'}</h3><p>${state.signedIn?`Signed in as <strong>${escapeHTML(state.email)}</strong>.`: 'Sign in to unlock purchases, start trials and activate devices.'}</p><button class="action-button full" data-action="${state.signedIn?'logout':'signin'}">${state.signedIn?'Sign out':'Sign in or create account'} →</button><div class="help-steps"><strong>GOOD TO KNOW</strong><p>Free plugins don't need a purchase. A trial begins only when you start it, and you won't be charged automatically. Paid license activation currently allows up to two devices.</p></div></section>
@@ -320,15 +447,17 @@ function helpPage(){return `<div class="view-content"><header class="page-header
 function settingsPage(){return `<div class="view-content"><header class="page-header"><div class="eyebrow">PREFERENCES</div><h1>Make it yours.</h1><p>Keep your creative home connected, simple and secure.</p></header>${recoveryNotice()}
  <section class="surface settings-card"><div class="surface-icon">⌁</div><h3>Release & license server</h3><p>Connect to your actual Skelly server when it's deployed. The preview library is always available before launch.</p><form id="settings-form"><label class="field-label" for="server-input">SERVER URL</label><input id="server-input" class="input" name="api_url" type="url" autocomplete="url" placeholder="https://hub.skellyr.uno" value="${escapeHTML(state.apiURL)}"><p class="hint">For a production server, use HTTPS. Local testing permits http://127.0.0.1:8765. Changing the server signs you out.</p><button class="action-button full" type="submit">Save connection →</button></form>
  <label class="field-label" for="install-location-input">PLUGIN INSTALL DESTINATION</label><select class="input" id="install-location-input" aria-label="Plugin install destination"><option value="system" ${state.installLocation==='system'?'selected':''}>System VST3 · FL Studio compatible (recommended)</option><option value="user" ${state.installLocation==='user'?'selected':''}>Per-user VST3 · developer use</option></select><p class="hint">System installations can require administrator permission. Existing managed plugins stay in their original folder when updating; changing this option affects new installations.</p>
- <div class="system-details"><div><span>SERVER STATUS</span><strong>${state.source==='live'?'Connected':'Preview / unverified'}</strong></div><div><span>VST3 INSTALL LOCATION</span><code>${escapeHTML(state.vst3Path||'Local VST3 directory')}</code></div><div><span>LICENSE FILE LOCATION</span><code>%APPDATA%\\Skelly\\Licenses</code></div><div><span>CLIENT VERSION</span><strong>${escapeHTML(state.version)}</strong></div></div><div class="detail-actions settings-tools"><button class="outline-button" data-action="open-vst3">↗ Open plugin folder</button><button class="outline-button" data-action="copy-vst3">⧉ Copy folder path</button></div><p class="hint">For FL Studio, use the System VST3 destination. In FL Studio → Options → Manage plugins, run Find installed plugins. Custom scan paths are not supported for VST3.</p></section>
+ <div class="system-details"><div><span>SERVER STATUS</span><strong>${state.source==='live'?'Connected':'Preview / unverified'}</strong></div><div><span>VST3 INSTALL LOCATION</span><code>${escapeHTML(state.vst3Path||'Local VST3 directory')}</code></div><div><span>LICENSE FILE LOCATION</span><code>%APPDATA%\\Skelly\\Licenses</code></div><div><span>CLIENT VERSION</span><strong>${escapeHTML(state.version)}</strong></div><div><span>RELEASE TRUST</span><strong>${state.releaseTrust==='pinned'?'Pinned publisher key · signatures required':state.releaseTrust==='invalid'?'Invalid configuration · installs blocked':state.releaseTrust==='legacy-development'?'Legacy QA · publisher trust not configured':'Not verified'}</strong></div></div><div class="detail-actions settings-tools"><button class="outline-button" data-action="open-vst3">↗ Open plugin folder</button><button class="outline-button" data-action="copy-vst3">⧉ Copy folder path</button></div><p class="hint">For FL Studio, use the System VST3 destination. In FL Studio → Options → Manage plugins, run Find installed plugins. Custom scan paths are not supported for VST3.</p></section>
  <section class="surface settings-card"><div class="surface-icon">◈</div><h3>Performance & display</h3><p>Skelly Hub now starts in a compact 85% layout. Switch back to original-sized controls whenever you prefer, without changing your system display settings.</p>
  <label class="preference-toggle"><span><strong>Compact interface · 15% smaller</strong><small>More room for your library · recommended</small></span><input id="compact-ui-input" type="checkbox" ${state.uiScale===85?'checked':''} aria-label="Use compact interface"><span class="toggle-track" aria-hidden="true"></span></label>
  <label class="preference-toggle"><span><strong>Show welcome on startup</strong><small>Show “Your plugin universe” whenever SkellyHub opens; first launch always shows it</small></span><input id="show-welcome-input" type="checkbox" ${state.showWelcome?'checked':''} aria-label="Show welcome screen on startup"><span class="toggle-track" aria-hidden="true"></span></label>
+  ${state.sharedEnabled?`<label class="preference-toggle"><span><strong>Update notifications</strong><small>Check shared releases while Hub is open. Never install automatically.</small></span><input id="update-notifications-input" type="checkbox" ${state.updateNotifications?'checked':''} aria-label="Update notifications"><span class="toggle-track" aria-hidden="true"></span></label>`:''}
   <label class="preference-toggle"><span><strong>Low-power display mode</strong><small>Pause ambient animation and simplify shadows on slower PCs</small></span><input id="low-power-input" type="checkbox" ${state.lowPower?'checked':''} aria-label="Low-power display mode"><span class="toggle-track" aria-hidden="true"></span></label><p class="hint">These preferences are saved locally. The welcome screen never forces sign-in.</p><button class="outline-button welcome-preview-link" data-action="open-welcome">↗ Preview welcome screen</button></section>
  <section class="surface settings-card quick4-settings"><div class="surface-icon">◉</div><h3>Real plugin artwork · Quick4</h3><p>SkellyHub displays genuine native plugin editor screenshots captured by SkellCore Quick4. No generated preview images or remote artwork downloads.</p>
  <div class="quick4-settings-status"><span class="quick4-led" aria-hidden="true"></span><strong>${Object.keys(state.artworks).length} verified local screenshot${Object.keys(state.artworks).length===1?'':'s'}</strong></div>
  <p class="hint">Captures are read from your local Skelly/Quick4/captures folder. Each must have a clean-source build report, matching four-scene manifest and exact Git commit. Run Quick4 separately when you update a plugin, then rescan here; nothing compiles in the background.</p>
  <button class="outline-button" data-action="quick4-rescan">↻ Rescan Quick4 screenshots</button></section>
+ <section class="surface settings-card"><div class="surface-icon">↶</div><h3>Skell Recovery</h3><p>Inspect the selected Hub version, recent update outcomes and package integrity. This read-only check does not change your installation or customer data.</p><button class="outline-button" data-action="recovery-report">View recovery report</button><p class="hint">Local report only. Nothing is sent automatically.</p></section>
  <section class="surface settings-card"><div class="surface-icon">⛭</div><h3>Maintenance & privacy</h3><p>Favorites are stored on this computer. Account session data uses operating-system protection on Windows. Skelly Hub doesn't run executable code extracted from plugin ZIPs.</p><div class="detail-actions"><button class="outline-button" data-action="refresh">↻ Refresh catalog</button><button class="outline-button" data-action="health">Run health check</button><button class="outline-button" data-action="diagnostics">Copy diagnostics</button><button class="outline-button" data-action="quit">Close hub</button></div></section></div>`}
 function render(){
   // Refreshing a catalog should not throw away an in-progress search or its
@@ -347,8 +476,10 @@ function render(){
   $('#account-sub').textContent=state.signedIn?'Manage your licenses':'Your creative identity';
   $('#top-account-btn').innerHTML=state.signedIn?'MY ACCOUNT <span>→</span>':'SIGN IN <span>→</span>';
   const jobBtn=$('#job-status');jobBtn.hidden=!busy();if(busy())jobBtn.textContent=`↓ ${state.job.percent||0}% · Installing`;
+  if(state.sharedEnabled){$('#account-name').textContent=state.sharedStatus?.signed_in?'SKELLY ACCOUNT':'CONNECT ACCOUNT';$('#account-sub').textContent=state.sharedStatus?.signed_in?'Shared library':'Passkey sign-in';$('#top-account-btn').textContent=state.sharedStatus?.signed_in?'MY ACCOUNT →':'CONNECT →';}
   const pages={home,discover,installed:installedPage,licenses:licensesPage,help:helpPage,settings:settingsPage};
   $('#app-content').innerHTML=(pages[state.page]||home)();
+  if(state.sharedEnabled&&state.page==='settings'){const form=$('#settings-form');if(form){form.hidden=true;const hint=document.createElement('p');hint.className='hint';hint.textContent='Shared HTTPS authority is pinned by this development build. Legacy connection settings are preserved but disabled.';form.after(hint);}}
   if(refocus){
     const replacement=document.getElementById(refocus);
     if(replacement){
@@ -368,6 +499,7 @@ function closeDialog(){
   if(returnFocus?.isConnected)returnFocus.focus();returnFocus=null;
 }
 function authDialog(mode='login'){
+ if(state.sharedEnabled){setPage('licenses');return;}
   dialog(`<div class="dialog-header"><h2>${mode==='login'?'Welcome back.':'Join the Skelly universe.'}</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc">${mode==='login'?'Sign in to manage your purchases, trials and plugins.':'Create one account for the Skelly products you own.'}</p>
   <form id="auth-form" data-mode="${mode}"><label class="field-label" for="auth-email">EMAIL</label><input id="auth-email" class="input" type="email" name="email" autocomplete="username" required autofocus placeholder="you@example.com" value="${escapeHTML(state.email)}"><label class="field-label" for="auth-password">${mode==='login'?'PASSWORD':'PASSWORD · AT LEAST 12 CHARACTERS'}</label><input id="auth-password" class="input" type="password" name="password" autocomplete="${mode==='login'?'current-password':'new-password'}" ${mode==='login'?'':'minlength="12"'} required><button class="action-button full" type="submit">${mode==='login'?'Sign in':'Create account'} →</button></form><button class="modal-switch" data-action="${mode==='login'?'create-account':'signin'}">${mode==='login'?'New here? Create an account':'Already have an account? Sign in'}</button>`);
 }
@@ -491,6 +623,62 @@ async function healthCheck(){
    <div class="modal-actions"><button class="outline-button" data-action="diagnostics">Copy detailed report</button><button class="action-button" data-action="close">Done</button></div>`,true);
  }catch(err){toast('Health check unavailable: '+err.message,true)}
 }
+const recoveryOutcomes={
+ activation_succeeded:'Health check passed; version selected',
+ activation_interrupted:'Activation interrupted',
+ startup_timeout:'Startup timed out',
+ activation_cancelled:'Activation cancelled',
+ startup_version_mismatch:'Executable version did not match the package',
+ startup_self_test_failed:'Startup self-test failed',
+ startup_containment_failed:'Safe startup containment unavailable',
+ startup_failed:'Startup failed',
+ candidate_integrity:'Candidate package integrity check failed',
+ authorization_recheck:'Release authorization could not be reconfirmed',
+ baseline_integrity:'Previous package integrity check failed',
+ selection_commit_failed:'Selection could not be saved'
+};
+function recoveryOutcome(code){return Object.prototype.hasOwnProperty.call(recoveryOutcomes,code)?recoveryOutcomes[code]:'Reason not recorded'}
+let recoveryReportBusy=false;
+async function viewRecoveryReport(){
+ if(recoveryReportBusy)return;
+ recoveryReportBusy=true;
+ try{
+  const d=await api('/api/recovery/report','POST',{});
+  const statuses={
+   not_configured:'Recovery trust is not provisioned in this build.',
+   not_initialized:'No managed Hub version has been selected yet.',
+   active_integrity_review_required:'Selected package requires integrity review.',
+   interrupted_activation_pending:'An interrupted activation needs recovery.',
+   previous_selection_retained:'Previous selection retained.',
+   selected_version_verified:'Selected package integrity verified.'
+  };
+  const status=Object.prototype.hasOwnProperty.call(statuses,d.status)?statuses[d.status]:'Recovery status unavailable.';
+  const s=d.selection, managed=d.schema==='skell-recovery-report-v1'&&s?.active;
+  const row=(label,value)=>'<div><span>'+escapeHTML(label)+'</span><strong>'+escapeHTML(String(value))+'</strong></div>';
+  const details=managed?'<div class="system-details">'+row('SELECTED VERSION',s.active.version)+row('PACKAGE INTEGRITY',d.active_integrity_verified===true?'Verified':'Review required')+(s.failed?row('FAILED VERSION',s.failed.version)+row('LAST FAILURE',recoveryOutcome(s.failure?.reason)):'')+(s.pending?row('PENDING VERSION',s.pending.version):'')+(s.reconstructed===true?row('SELECTED COPY','Verified reconstruction'):'')+(s.repair?row('REPAIR STATE',s.repair.phase==='verified'?'Verified':s.repair.phase==='pending'?'Interrupted or pending':'Failed — review required'):'')+'</div>':'';
+  const actions={
+   manual_review:'Review recovery evidence before changing anything.',
+   prepare_reconstruction:'Prepare an exact reconstruction from the verified local archive.',
+   review_rollback:'Review an authorized rollback to the verified previous version.',
+   obtain_verified_package:'Obtain a verified replacement package; no local repair source passed.',
+   recover_pending_selection:'Resolve the interrupted transaction; keep the selected version.',
+   no_repair:'No package repair indicated by this inspection.',
+   retain_selected_version:'Keep the selected version; do not retry the failed candidate.',
+   compatibility_review:'Review startup compatibility; keep the selected version.',
+   authorization_review:'Review release authorization; keep the selected version.',
+   storage_review:'Review storage and journal persistence; keep the selected version.'
+  };
+  const advice=managed&&d.advice&&Object.prototype.hasOwnProperty.call(actions,d.advice.action)?'<h3>Recommended next action</h3><p class="modal-desc">'+escapeHTML(actions[d.advice.action])+'</p>'+ (Number.isInteger(d.advice.blocked_count)&&d.advice.blocked_count>0?'<p class="hint">'+escapeHTML(String(d.advice.blocked_count))+' failed candidate(s) blocked from automatic retry.</p>':''):'';
+  const config=d.configuration_review===true?'<p class="hint">Settings recovery was recorded during this session. Review the saved recovery copy and connection settings separately.</p>':'';
+  const history=managed&&Array.isArray(s.history)?s.history.slice(-8).reverse():[];
+  const events=history.length?'<h3>Recent update outcomes</h3><div class="system-details">'+history.map(e=>row(e.active.version+' → '+e.candidate.version,recoveryOutcome(e.outcome))).join('')+'</div>':'';
+  // Explicit copy via a readonly field, no clipboard/network side effect.
+  const exportField=managed?'<details><summary>Review diagnostic export</summary><p class="hint">Local version identifiers, digests and failure categories. Copy only if you choose to share.</p><textarea aria-label="Recovery diagnostic export" class="input diagnostic-text" readonly>'+escapeHTML(JSON.stringify(d,null,2))+'</textarea></details>':'';
+  dialog('<div class="dialog-header"><h2>Skell Recovery</h2><button class="dialog-close" data-action="close" aria-label="Close">×</button></div><p class="modal-desc" role="status">'+escapeHTML(status)+'</p>' +details+advice+config+events+exportField+'<p class="hint">Integrity inspection is not a normal application launch test. No repair or relaunch has been performed.</p>',true);
+ }catch(err){toast('Recovery report unavailable: '+err.message,true)}
+ finally{recoveryReportBusy=false}
+}
+
 async function diagnostics(){
  try{
   const data=await api('/api/diagnostics');const text=JSON.stringify(data,null,2);
@@ -508,6 +696,15 @@ async function onAction(action,slug){
     case 'saved-page':state.filter='saved';state.query='';setPage('discover');return;
     case 'available-page':state.filter='available';state.query='';setPage('discover');return;
     case 'open-welcome':openWelcome();return;
+    case 'shared-account':setPage('licenses');return;
+    case 'shared-begin':await sharedAction('begin');return;
+    case 'shared-complete':await sharedAction('complete');return;
+    case 'shared-cancel':await sharedAction('cancel');return;
+    case 'shared-logout':await sharedAction('logout');return;
+    case 'shared-refresh':await refreshShared();render();return;
+    case 'free-install':{if(busy()||state.sharedActivationBusy)return;const u=freeUpdateInfo(slug);if(!u||!['install','update','current'].includes(u.kind)){toast('Check the free catalog before installing',true);return}try{const started=await api('/api/shared/free-install','POST',{slug,version:u.version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed free installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'shared-install':{if(busy()||state.sharedActivationBusy)return;const u=sharedUpdateInfo(slug);if(u.free||!state.sharedStatus?.native_activation||!['install','update','current'].includes(u.kind)){toast('Check the shared library before installing',true);return}const version=u.version;try{const started=await api('/api/shared/install','POST',{slug,version});state.job={id:started.job_id,slug,state:'queued',percent:0,message:'Preparing signed installation'};render();progressDialog();startInstallPolling()}catch(err){toast(err.message,true)}return;}
+    case 'shared-activate':if(state.sharedActivationBusy||busy())return;state.sharedActivationBusy=true;render();try{await api('/api/shared/activate','POST',{slug});toast('Offline license verified for this PC');await refreshShared()}catch(err){toast(err.message,true)}finally{state.sharedActivationBusy=false;render()}return;
     case 'signin':authDialog();return;
     case 'create-account':authDialog('register');return;
     case 'details':details(slug);return;
@@ -522,6 +719,7 @@ async function onAction(action,slug){
     case 'uninstall':confirmUninstall(slug);return;
     case 'confirm-uninstall':try{await api('/api/uninstall','POST',{slug});closeDialog();toast('Plugin uninstalled');await refresh(true)}catch(err){toast(err.message,true)}return;
     case 'logout':try{await api('/api/auth/logout','POST',{});toast('Signed out');await refresh(true)}catch(err){toast(err.message,true)}return;
+    case 'recovery-report':await viewRecoveryReport();return;
     case 'diagnostics':await diagnostics();return;
     case 'health':await healthCheck();return;
     case 'job-status':progressDialog();return;
@@ -556,6 +754,17 @@ document.addEventListener('change',async event=>{
    const input=event.target,old=state.installLocation;input.disabled=true;
    try{const response=await api('/api/preferences','POST',{install_location:input.value});state.installLocation=response.install_location;state.vst3Path=response.vst3_path;toast('Plugin destination saved');render()}
    catch(err){state.installLocation=old;input.value=old;toast(err.message,true)}
+   finally{input.disabled=false}
+ }
+ if(event.target.id==='update-notifications-input'){
+   const input=event.target,old=state.updateNotifications;input.disabled=true;
+   try{
+    const result=await api('/api/preferences','POST',{update_notifications:input.checked});
+    state.updateNotifications=!!result.update_notifications;
+    state.updateAttemptAt=0;state.updateNoticeKey='';
+    toast(state.updateNotifications?'Update notifications enabled':'Update notifications disabled');
+    if(state.updateNotifications)void maybeNotifyUpdates();
+   }catch(err){state.updateNotifications=old;input.checked=old;toast(err.message,true)}
    finally{input.disabled=false}
  }
  if(event.target.id==='show-welcome-input'){
